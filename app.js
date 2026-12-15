@@ -747,6 +747,84 @@
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
 
+  // ---------------------------------------------------------------- 내 위치
+  const meLayer = L.layerGroup().addTo(map);
+  const ME_ICON = L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
+  let meWatch = null;
+  let me = null; // { lat, lng, acc }
+  let meMarker = null;
+  let meCircle = null;
+  const btnLocate = $('#btnLocate');
+
+  function setLocateState(state) {
+    btnLocate.classList.toggle('loading', state === 'loading');
+    btnLocate.classList.toggle('active', state === 'active');
+    btnLocate.setAttribute('aria-pressed', state === 'active' ? 'true' : 'false');
+    btnLocate.querySelector('use').setAttribute('href', state === 'active' ? '#i-location-fill' : '#i-location');
+  }
+
+  function showMyInfo() {
+    if (!me) return;
+    const { lat, lng, acc } = me;
+    tempLayer.clearLayers();
+    current = { type: 'temp', lat, lng, title: '내 위치', category: `정확도 약 ${Math.round(acc)}m`, loading: true };
+    renderInfo();
+    reverseGeocode(lat, lng).then((a) => {
+      if (!current || current.title !== '내 위치' || current.lat !== lat) return;
+      current.loading = false;
+      if (a) {
+        current.address = a.jibun; current.roadAddress = a.road; current.building = a.building;
+        current.zone = a.zone; current.regionOnly = a.regionOnly;
+      }
+      renderInfo();
+    });
+  }
+
+  function stopLocate() {
+    if (meWatch !== null) navigator.geolocation.clearWatch(meWatch);
+    meWatch = null;
+    setLocateState('idle');
+  }
+
+  btnLocate.addEventListener('click', () => {
+    if (!('geolocation' in navigator)) return toast('이 브라우저는 위치 기능을 지원하지 않아요');
+    if (!window.isSecureContext) return toast('내 위치는 https 주소에서만 사용할 수 있어요');
+    // 이미 추적 중이면 다시 내 위치로 이동
+    if (me && meWatch !== null) {
+      focusPoint([me.lat, me.lng], Math.max(map.getZoom(), 17));
+      showMyInfo();
+      closeSidebarOnMobile();
+      return;
+    }
+    setLocateState('loading');
+    let first = true;
+    meWatch = navigator.geolocation.watchPosition((pos) => {
+      const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
+      me = { lat, lng, acc };
+      if (!meMarker) {
+        meCircle = L.circle([lat, lng], { radius: acc, color: '#007aff', weight: 1, opacity: 0.5, fillColor: '#007aff', fillOpacity: 0.12, interactive: false }).addTo(meLayer);
+        meMarker = L.marker([lat, lng], { icon: ME_ICON, zIndexOffset: 1000, title: '내 위치' })
+          .on('click', (e) => { L.DomEvent.stopPropagation(e); showMyInfo(); })
+          .addTo(meLayer);
+      } else {
+        meMarker.setLatLng([lat, lng]);
+        meCircle.setLatLng([lat, lng]).setRadius(acc);
+      }
+      if (first) {
+        first = false;
+        setLocateState('active');
+        focusPoint([lat, lng], Math.max(map.getZoom(), 17));
+        showMyInfo();
+        closeSidebarOnMobile();
+      }
+    }, (err) => {
+      toast(err.code === 1 ? '위치 권한이 거부됐어요. 브라우저 설정에서 허용해 주세요'
+        : err.code === 3 ? '위치를 찾는 데 시간이 너무 오래 걸려요' : '현재 위치를 찾을 수 없어요');
+      stopLocate();
+      if (!me) { meLayer.clearLayers(); meMarker = null; meCircle = null; }
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+  });
+
   // ---------------------------------------------------------------- 시작
   renderSaved();
   renderSavedMarkers();

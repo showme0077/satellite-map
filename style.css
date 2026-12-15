@@ -249,6 +249,29 @@ input, select, textarea { font: inherit; color: inherit; }
   border-radius: 999px; font-size: 14px; font-weight: 600; cursor: pointer; user-select: none;
 }
 
+/* 내 위치 버튼 */
+.locate-btn {
+  position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--label); transition: transform .35s var(--ease-bounce), color .2s;
+}
+.locate-btn .ic { position: relative; z-index: 3; width: 20px; height: 20px; }
+.locate-btn:active { transform: scale(.92); }
+.locate-btn.active { color: var(--tint); }
+.locate-btn.loading .ic { animation: locate-pulse 1s ease-in-out infinite; }
+@keyframes locate-pulse { 50% { opacity: .3; transform: scale(.85); } }
+
+/* 지도 위 내 위치 점 */
+.me-dot { position: relative; width: 22px; height: 22px; }
+.me-dot::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--tint);
+  border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+.me-dot::after {
+  content: ""; position: absolute; inset: -6px; border-radius: 50%; background: var(--tint); opacity: .35;
+  animation: me-pulse 2s ease-out infinite; z-index: -1;
+}
+@keyframes me-pulse { 0% { transform: scale(.6); opacity: .5; } 100% { transform: scale(2.2); opacity: 0; } }
+
 /* iOS 스위치 */
 .switch {
   appearance: none; -webkit-appearance: none; margin: 0; cursor: pointer; position: relative; z-index: 3;
