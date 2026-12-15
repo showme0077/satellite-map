@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#000000" />
+  <title>위성지도 주소검색</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 아이콘 (SF Symbols 느낌의 라인 아이콘) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M2.8 12h2.4M18.8 12h2.4M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.3"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.5 15.5l4.8 4.8"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+      <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M12 10.8v5.4M9.3 13.5h5.4"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6.5 11L12 5.5 17.5 11"/></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4.5 19.5h3.8L19 8.8 15.2 5 4.5 15.7z"/><path d="M13.2 7l3.8 3.8"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v5.5M14 10.5v5.5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M9.5 4.5v15M5.5 8.5h1.6M5.5 11.5h1.6"/></symbol>
+      <symbol id="i-scope" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6A2 2 0 0 0 13.5 4H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.8-6-6.8-11.3a6.8 6.8 0 0 1 13.6 0C18.8 15 12 21 12 21z"/><circle cx="12" cy="9.6" r="2.4"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V3.8M7.8 8L12 3.8 16.2 8M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+      <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3.8v10.7M7.8 10.3l4.2 4.2 4.2-4.2M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-location" viewBox="0 0 24 24"><path d="M20.5 3.5l-17 7.2 7.3 2.5 2.5 7.3z"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="app">
+    <!-- 콘텐츠 레이어: 지도는 전체 화면 -->
+    <main id="mapWrap">
+      <div id="map"></div>
+    </main>
+
+    <!-- 내비게이션 레이어: 떠 있는 Liquid Glass 요소들 -->
+    <aside id="sidebar" class="glass glass-panel" aria-label="검색 및 저장목록">
+      <header class="sb-header">
+        <h1>위성지도</h1>
+        <button id="btnSettings" class="icon-btn" title="설정" aria-label="설정"><svg class="ic"><use href="#i-gear"/></svg></button>
+        <button id="btnCloseSidebar" class="icon-btn mobile-only" title="닫기" aria-label="닫기"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+
+      <form id="searchForm" class="search-field" autocomplete="off" role="search">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input id="searchInput" type="search" enterkeyhint="search" placeholder="주소 또는 장소 검색" aria-label="주소 또는 장소 검색" />
+      </form>
+
+      <nav class="segmented tabs" role="tablist">
+        <button class="tab active" data-tab="results" role="tab">검색결과 <span id="resultCount" class="badge">0</span></button>
+        <button class="tab" data-tab="saved" role="tab">저장목록 <span id="savedCount" class="badge">0</span></button>
+      </nav>
+
+      <section id="tab-results" class="tab-panel active">
+        <div id="results" class="list scroll-edge">
+          <p class="empty">주소나 장소 이름을 검색해 보세요.<br />지도를 탭해도 그 위치의 주소를 볼 수 있어요.</p>
+        </div>
+        <button id="btnMore" class="btn-plain btn-more hidden">결과 더 보기</button>
+      </section>
+
+      <section id="tab-saved" class="tab-panel">
+        <div class="saved-toolbar">
+          <button id="btnNewFolder" class="btn-plain"><svg class="ic"><use href="#i-folder-plus"/></svg>새 폴더</button>
+          <span class="spacer"></span>
+          <button id="btnExport" class="icon-btn" title="내보내기 (JSON 백업)" aria-label="내보내기"><svg class="ic"><use href="#i-export"/></svg></button>
+          <label class="icon-btn" title="불러오기 (JSON 백업)" aria-label="불러오기"><svg class="ic"><use href="#i-import"/></svg><input id="importFile" type="file" accept="application/json,.json" hidden /></label>
+        </div>
+        <div class="search-field small-field">
+          <svg class="ic"><use href="#i-search"/></svg>
+          <input id="savedFilter" type="search" placeholder="저장된 장소에서 찾기" aria-label="저장된 장소에서 찾기" />
+        </div>
+        <div id="savedList" class="list scroll-edge"></div>
+      </section>
+    </aside>
+
+    <button id="btnToggleSidebar" class="glass glass-btn sidebar-toggle" title="목록" aria-label="목록 열기"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+
+    <div class="top-right">
+      <div class="glass segmented layer-switch" role="radiogroup" aria-label="지도 종류">
+        <button data-layer="hybrid" class="active">위성+라벨</button>
+        <button data-layer="satellite">위성</button>
+        <button data-layer="osm">일반</button>
+      </div>
+      <label class="glass label-toggle">
+        <span>이름 표시</span>
+        <input id="chkLabels" type="checkbox" class="switch" checked />
+      </label>
+    </div>
+
+    <div class="glass zoom-ctl" role="group" aria-label="확대/축소">
+      <button id="zoomIn" aria-label="확대"><svg class="ic"><use href="#i-plus"/></svg></button>
+      <span class="sep"></span>
+      <button id="zoomOut" aria-label="축소"><svg class="ic"><use href="#i-minus"/></svg></button>
+    </div>
+
+    <div id="infoCard" class="glass glass-panel info-card hidden" role="dialog" aria-live="polite">
+      <button id="infoClose" class="icon-btn close" title="닫기" aria-label="닫기"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div id="infoBody"></div>
+    </div>
+  </div>
+
+  <!-- 저장 / 수정 시트 -->
+  <dialog id="saveDialog" class="glass glass-panel sheet">
+    <form method="dialog" id="saveForm">
+      <h2 id="saveTitle">장소 저장</h2>
+      <div class="group">
+        <label class="field"><span>지도에 표시할 이름</span>
+          <input id="saveName" required maxlength="60" />
+        </label>
+        <label class="field"><span>폴더</span>
+          <select id="saveFolder"></select>
+        </label>
+        <label class="field hidden" id="newFolderRow"><span>새 폴더 이름</span>
+          <input id="saveNewFolder" maxlength="40" />
+        </label>
+        <label class="field"><span>메모</span>
+          <textarea id="saveMemo" rows="2" maxlength="300" placeholder="선택 사항"></textarea>
+        </label>
+      </div>
+      <p id="saveAddr" class="footnote"></p>
+      <menu>
+        <button type="button" id="saveCancel" class="btn-capsule">취소</button>
+        <button type="submit" class="btn-capsule tinted" value="ok">저장</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- 설정 시트 -->
+  <dialog id="settingsDialog" class="glass glass-panel sheet">
+    <form method="dialog" id="settingsForm">
+      <h2>카카오 API 설정</h2>
+      <div class="group">
+        <label class="field"><span>JavaScript 키</span>
+          <input id="kakaoKey" placeholder="내 애플리케이션 → 앱 키" autocomplete="off" />
+        </label>
+      </div>
+      <p class="footnote">
+        카카오 개발자 콘솔의 <b>플랫폼 → Web</b>에 이 페이지 주소
+        (예: <code>http://localhost:8080</code>)를 등록해야 검색이 동작합니다.
+        키는 이 브라우저에만 저장됩니다.
+      </p>
+      <p id="kakaoStatus" class="footnote"></p>
+      <menu>
+        <button type="button" id="settingsCancel" class="btn-capsule">닫기</button>
+        <button type="submit" class="btn-capsule tinted" value="ok">저장 후 적용</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <div id="toast" class="glass toast" role="status"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
