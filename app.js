@@ -164,17 +164,22 @@
     });
   }
 
-  function ensureKakao() {
+  function openGuide(step = 0) {
+    if (window.satmapGuide) window.satmapGuide.open(step);
+    else openSettings();
+  }
+
+  function ensureKakao(silent = false) {
     const key = localStorage.getItem(KEY_KEY);
     if (!key) {
-      openSettings('먼저 카카오 JavaScript 키를 입력해 주세요.');
+      if (!silent) openGuide(0);
       return Promise.reject(new Error('NO_KEY'));
     }
     if (!kakaoReady) {
       kakaoReady = loadKakao(key).catch((e) => {
         kakaoReady = null;
-        if (e.message === 'SDK_LOAD_FAIL') {
-          openSettings('카카오 SDK를 불러오지 못했습니다. 키가 맞는지, 플랫폼(Web)에 현재 도메인이 등록됐는지 확인하세요.');
+        if (e.message === 'SDK_LOAD_FAIL' && !silent) {
+          openSettings('카카오 지도를 불러오지 못했어요. 키가 JavaScript 키인지, JavaScript SDK 도메인에 이 주소가 등록됐는지, 카카오맵 사용 설정이 ON인지 확인해 주세요.');
         }
         throw e;
       });
@@ -182,17 +187,37 @@
     return kakaoReady;
   }
 
+  /** 가이드/설정에서 키 적용 */
+  function applyKey(k) {
+    const changed = k !== (localStorage.getItem(KEY_KEY) || '');
+    localStorage.setItem(KEY_KEY, k);
+    if (changed && window.kakao) {
+      // 이미 다른 키로 SDK가 로드된 경우 새 키 적용을 위해 새로고침
+      location.reload();
+      return new Promise(() => {});
+    }
+    return ensureKakao(true).then(() => {
+      toast('카카오 API가 연결됐어요. 이제 검색해 보세요!');
+      setTimeout(() => $('#searchInput').focus(), 300);
+    });
+  }
+
   const kStatus = () => window.kakao.maps.services.Status;
+  let searchErrors = 0;
 
   function addressSearch(q) {
     return new Promise((resolve) => {
-      geocoder.addressSearch(q, (res, status) => resolve(status === kStatus().OK ? res : []), { size: 10 });
+      geocoder.addressSearch(q, (res, status) => {
+        if (status === kStatus().ERROR) searchErrors++;
+        resolve(status === kStatus().OK ? res : []);
+      }, { size: 10 });
     });
   }
 
   function keywordSearch(q) {
     return new Promise((resolve) => {
       places.keywordSearch(q, (res, status, pagination) => {
+        if (status === kStatus().ERROR) searchErrors++;
         resolve({ list: status === kStatus().OK ? res : [], pagination: status === kStatus().OK ? pagination : null });
       }, { size: 15 });
     });
@@ -257,7 +282,15 @@
     try { await ensureKakao(); } catch (_) { return; }
     showTab('results');
     $('#results').innerHTML = '<p class="empty">검색 중…</p>';
+    searchErrors = 0;
     const [addrs, kw] = await Promise.all([addressSearch(q), keywordSearch(q)]);
+    if (searchErrors === 2) {
+      $('#results').innerHTML = `<div class="empty">카카오 검색이 거절됐어요.<br />카카오맵 사용 설정과 도메인 등록을 확인해 주세요.<br /><br />
+        <button type="button" class="btn-capsule tinted" data-open-guide="3">설정 방법 보기</button></div>`;
+      $('#resultCount').textContent = 0;
+      $('#btnMore').classList.add('hidden');
+      return;
+    }
     lastResults = [...addrs.map(normalizeAddress), ...kw.list.map(normalizePlace)];
     lastPagination = kw.pagination;
     renderResults();
@@ -713,17 +746,17 @@
     if (!sdlg.open) sdlg.showModal();
   }
   $('#btnSettings').addEventListener('click', () => openSettings());
+  $('#btnGuide').addEventListener('click', () => openGuide(0));
+  $('#btnOpenGuide').addEventListener('click', () => { sdlg.close(); openGuide(0); });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-open-guide]');
+    if (b) openGuide(+b.dataset.openGuide);
+  });
   $('#settingsCancel').addEventListener('click', () => sdlg.close());
   $('#settingsForm').addEventListener('submit', () => {
     const k = $('#kakaoKey').value.trim();
-    const changed = k !== (localStorage.getItem(KEY_KEY) || '');
-    if (k) localStorage.setItem(KEY_KEY, k); else localStorage.removeItem(KEY_KEY);
-    if (changed && window.kakao) {
-      // 이미 다른 키로 SDK가 로드된 경우 새 키 적용을 위해 새로고침
-      location.reload();
-      return;
-    }
-    if (k) ensureKakao().then(() => toast('카카오 API 연결됨')).catch(() => {});
+    if (!k) { localStorage.removeItem(KEY_KEY); return; }
+    applyKey(k).catch(() => openSettings('카카오 지도를 불러오지 못했어요. 키가 JavaScript 키인지, JavaScript SDK 도메인에 이 주소가 등록됐는지, 카카오맵 사용 설정이 ON인지 확인해 주세요.'));
   });
 
   // ---------------------------------------------------------------- 탭 / 기타 UI
@@ -830,8 +863,8 @@
   renderSavedMarkers();
   if (isMobile()) $('#app').classList.add('sidebar-open');
   if (localStorage.getItem(KEY_KEY)) ensureKakao().catch(() => {});
-  else setTimeout(() => openSettings(), 300);
+  else setTimeout(() => openGuide(0), 400);
 
   // 테스트/디버깅용
-  window.__satmap = { get data() { return data; }, map };
+  window.__satmap = { get data() { return data; }, map, toast, applyKey };
 })();

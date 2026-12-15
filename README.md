@@ -15,18 +15,23 @@
 - 데이터는 브라우저 localStorage에 저장됩니다.
 
 ## 실행 방법
-1. [Kakao Developers](https://developers.kakao.com) → 내 애플리케이션 → 앱 생성
-2. **앱 키 → JavaScript 키** 복사
-3. **플랫폼 → Web → 사이트 도메인**에 실행할 주소 등록 (예: `http://localhost:8080`)
-4. **카카오맵** 사용 설정(제품 설정 → 카카오맵 활성화)이 필요할 수 있습니다.
-5. 로컬 서버 실행 (`file://`로 직접 열면 도메인 인증이 안 됩니다)
-   ```bash
-   cd satellite-map
-   python3 -m http.server 8080
-   ```
-6. 브라우저에서 `http://localhost:8080` 접속 → ⚙️ 설정에 JavaScript 키 입력
+배포 주소: https://showme0077.github.io/satellite-map/
 
-GitHub Pages, Netlify 등 정적 호스팅에 그대로 올려도 되며, 그 도메인을 카카오 플랫폼에 등록하면 됩니다.
+처음 열면 **카카오 API 키 발급 가이드**(팝업)가 자동으로 뜹니다. 나중에는 사이드바 위쪽 **?** 버튼이나 ⚙️ 설정의 「발급 방법 보기」로 다시 열 수 있어요.
+가이드는 카카오디벨로퍼스 공식 문서(2026년 콘솔 기준)를 따라 7단계로 안내하고, 마지막 단계에서 키를 바로 붙여넣어 적용할 수 있습니다.
+
+1. [카카오디벨로퍼스](https://developers.kakao.com) 로그인 → 처음이면 [회원가입]으로 개발자 등록
+2. [앱] → [앱 생성]
+3. 앱 이름·회사명·카테고리 입력 → [저장]
+4. 왼쪽 메뉴 [카카오맵] → [사용 설정] → [상태] **ON** (무료 쿼터는 계정당 처음 켠 앱 1개)
+5. [앱] → [플랫폼 키] → **JavaScript 키** 선택 (REST API 키 아님)
+6. **JavaScript SDK 도메인**에 사이트 주소(예: `https://showme0077.github.io`, `http://localhost:8080`) 추가 → [저장]
+7. JavaScript 키 복사 → 앱의 가이드 마지막 단계 또는 ⚙️ 설정에 붙여넣기
+
+로컬에서 실행할 때 (`file://`로 직접 열면 동작하지 않아요):
+```bash
+python3 -m http.server 8080   # → http://localhost:8080
+```
 
 ## 참고
 - OpenStreetMap 자체에는 위성사진이 없어서 위성 타일은 **Esri World Imagery**를 사용하고, 일반지도는 OSM 타일을 사용합니다.

@@ -32,6 +32,7 @@
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
       <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V3.8M7.8 8L12 3.8 16.2 8M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
       <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3.8v10.7M7.8 10.3l4.2 4.2 4.2-4.2M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.7"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
       <symbol id="i-location" viewBox="0 0 24 24"><path d="M20.5 3.5l-17 7.2 7.3 2.5 2.5 7.3z"/></symbol>
@@ -49,6 +50,7 @@
     <aside id="sidebar" class="glass glass-panel" aria-label="검색 및 저장목록">
       <header class="sb-header">
         <h1>위성지도</h1>
+        <button id="btnGuide" class="icon-btn" title="API 키 발급 가이드" aria-label="API 키 발급 가이드"><svg class="ic"><use href="#i-help"/></svg></button>
         <button id="btnSettings" class="icon-btn" title="설정" aria-label="설정"><svg class="ic"><use href="#i-gear"/></svg></button>
         <button id="btnCloseSidebar" class="icon-btn mobile-only" title="닫기" aria-label="닫기"><svg class="ic"><use href="#i-x"/></svg></button>
       </header>
@@ -144,13 +146,13 @@
       <h2>카카오 API 설정</h2>
       <div class="group">
         <label class="field"><span>JavaScript 키</span>
-          <input id="kakaoKey" placeholder="내 애플리케이션 → 앱 키" autocomplete="off" />
+          <input id="kakaoKey" placeholder="[앱] → [플랫폼 키] → JavaScript 키" autocomplete="off" spellcheck="false" />
         </label>
       </div>
+      <button type="button" id="btnOpenGuide" class="btn-plain">키가 없나요? 발급 방법 보기 (그림 가이드)</button>
       <p class="footnote">
-        카카오 개발자 콘솔의 <b>플랫폼 → Web</b>에 이 페이지 주소
-        (예: <code>http://localhost:8080</code>)를 등록해야 검색이 동작합니다.
-        키는 이 브라우저에만 저장됩니다.
+        키는 이 브라우저에만 저장됩니다. 키의 <b>JavaScript SDK 도메인</b>에 이 페이지 주소가 등록돼 있어야 하고,
+        <b>카카오맵 사용 설정</b>이 ON이어야 검색이 동작합니다.
       </p>
       <p id="kakaoStatus" class="footnote"></p>
       <menu>
@@ -164,5 +166,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="app.js"></script>
+  <script src="guide.js"></script>
 </body>
 </html>
