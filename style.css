@@ -241,6 +241,9 @@ input, select, textarea { font: inherit; color: inherit; }
   top: calc(var(--gap) + env(safe-area-inset-top)); right: calc(var(--gap) + env(safe-area-inset-right));
   animation: glass-in .6s .05s var(--ease-spring) both;
 }
+/* 빈 공간은 지도 탭을 가로채지 않게 */
+.top-right { pointer-events: none; }
+.top-right > * { pointer-events: auto; }
 .layer-switch { padding: 4px; background: var(--glass-bg); }
 .layer-switch button { height: 36px; padding: 0 14px; flex: none; }
 
@@ -412,6 +415,85 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
   @keyframes card-in { from { opacity: 0; transform: translateY(24px) scale(.97); } }
   .info-card .btns { flex-wrap: wrap; }
   .leaflet-control-attribution { font-size: 9px; }
+}
+
+/* ---------------------------------------------------------------- 그리기 도구 */
+.locate-btn.active { color: #fff; background: var(--tint); }
+.locate-btn.active .ic { color: #fff; }
+#btnLocate.active { color: var(--tint); background: var(--glass-bg); }
+#btnLocate.active .ic { color: var(--tint); }
+
+.draw-bar {
+  position: absolute; z-index: 960;
+  left: calc(var(--sidebar-w) + var(--gap) * 2 + (100vw - var(--sidebar-w) - var(--gap) * 2) / 2);
+  bottom: calc(var(--gap) + 16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - var(--sidebar-w) - var(--gap) * 3 - 80px));
+  padding: var(--pad); border-radius: 28px;
+  display: flex; flex-direction: column; gap: 8px;
+  animation: card-in .45s var(--ease-spring) both;
+}
+.db-tools { border-radius: calc(28px - var(--pad)); padding: 3px; }
+.db-tools button {
+  height: 50px; border-radius: calc(28px - var(--pad) - 3px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 11.5px; padding: 0 4px;
+}
+.db-tools button .ic { width: 20px; height: 20px; }
+.db-row { display: flex; align-items: center; gap: 6px; padding: 0 4px; position: relative; z-index: 3; }
+.db-colors { display: flex; gap: 7px; flex-wrap: wrap; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .15); transition: transform .3s var(--ease-bounce); }
+.swatch:hover { transform: scale(1.1); }
+.swatch.active { outline: 2.5px solid var(--label); outline-offset: 2px; }
+.db-weights { display: flex; gap: 2px; margin-left: auto; padding: 2px; border-radius: 999px; background: var(--fill-2); }
+.wt { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--label); }
+.wt i { display: block; border-radius: 50%; background: currentColor; }
+.wt.active { background: var(--selected-pill); box-shadow: 0 1px 4px rgba(0, 0, 0, .15); }
+.db-hint { flex: 1; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--label-2); }
+.db-done { height: 38px; padding: 0 14px; font-size: 14px; }
+.db-done:disabled, #drawUndo:disabled { opacity: .35; pointer-events: none; box-shadow: none; }
+
+#app.drawing .info-card { bottom: calc(var(--drawbar-h, 150px) + var(--gap) + 28px); }
+#app.drawing .leaflet-container, #app.drawing .leaflet-interactive { cursor: crosshair; }
+#app.pen-mode #map { touch-action: none; }
+/* 그리는 동안은 기존 핀·그림을 지나쳐 지도에 바로 점을 찍을 수 있게 */
+#app.drawing .leaflet-overlay-pane .leaflet-interactive, #app.drawing .leaflet-marker-pane > *, #app.drawing .leaflet-tooltip { pointer-events: none !important; }
+
+/* 지도 위 측정값 · 글자 */
+.measure-label {
+  background: rgba(255, 255, 255, .92); color: #111; border: none; border-radius: 999px; padding: 2px 9px;
+  font-size: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); white-space: nowrap;
+}
+.measure-label::before { display: none; }
+.measure-live {
+  transform: translate(12px, -50%); display: inline-block; white-space: nowrap;
+  background: rgba(20, 20, 24, .78); color: #fff; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .3); pointer-events: none;
+}
+.map-text-wrap { background: none; border: none; }
+.map-text {
+  transform: translate(-50%, -50%); display: inline-block; white-space: nowrap; font-weight: 800; letter-spacing: -0.01em; line-height: 1.1;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 0 4px rgba(0, 0, 0, .7), 0 1px 3px rgba(0, 0, 0, .7); cursor: pointer;
+}
+.item .lead.shape { color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.info-card h3 .shape-ic .ic { color: inherit; width: 22px; height: 22px; }
+
+/* 스크린샷 미리보기 */
+dialog.shot { width: min(720px, calc(100vw - 24px)); }
+.shot-wrap { position: relative; z-index: 3; padding: 22px var(--pad) var(--pad); display: flex; flex-direction: column; gap: 12px; }
+.shot-wrap img { width: 100%; max-height: 60dvh; object-fit: contain; border-radius: var(--r-inner); background: #000; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
+.shot-wrap .footnote { text-align: center; }
+.shot-wrap a.btn-capsule { text-decoration: none; }
+
+@media (max-width: 760px) {
+  .draw-bar {
+    left: calc(var(--gap) + env(safe-area-inset-left)); right: calc(var(--gap) + env(safe-area-inset-right));
+    bottom: calc(var(--gap) + env(safe-area-inset-bottom)); width: auto; transform: none;
+  }
+  .db-tools button { height: 46px; }
+  .swatch { width: 24px; height: 24px; }
+  .db-colors { gap: 6px; }
+  .db-hint { font-size: 11.5px; }
+  #app.drawing .info-card { bottom: calc(var(--drawbar-h, 150px) + var(--gap) * 2); }
 }
 
 /* ---------------------------------------------------------------- API 키 발급 가이드 팝업 */
