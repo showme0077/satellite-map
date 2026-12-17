@@ -311,6 +311,53 @@ input, select, textarea { font: inherit; color: inherit; }
 .zoom-ctl button:active { transform: scale(.9); }
 .zoom-ctl .sep { width: 22px; height: 1px; background: var(--separator); }
 
+/* 지도 위 컨트롤: 복잡한 위성사진 위에서도 잘 보이게
+   - 더 진한 유리(불투명도↑), 또렷한 테두리, 두 겹 그림자
+   - 아이콘 크게 · 선 굵게, 글자 진하게 */
+:root {
+  --ctl-bg: rgba(255, 255, 255, .84);
+  --ctl-fg: #1c1c1e;
+  --ctl-fg-2: rgba(28, 28, 30, .62);
+  --ctl-pill: #fff;
+  --ctl-ring: rgba(0, 0, 0, .10);
+  --ctl-shadow: 0 6px 18px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .28);
+  --ctl-filter: blur(16px) saturate(180%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ctl-bg: rgba(28, 28, 32, .82);
+    --ctl-fg: #fff;
+    --ctl-fg-2: rgba(255, 255, 255, .66);
+    --ctl-pill: rgba(255, 255, 255, .30);
+    --ctl-ring: rgba(255, 255, 255, .22);
+    --ctl-shadow: 0 6px 20px rgba(0, 0, 0, .55), 0 1px 3px rgba(0, 0, 0, .5);
+  }
+}
+.top-right > .glass, .zoom-ctl, .sidebar-toggle {
+  background: var(--ctl-bg);
+  -webkit-backdrop-filter: var(--ctl-filter);
+  backdrop-filter: var(--ctl-filter);
+  box-shadow: var(--ctl-shadow), inset 0 0 0 1px var(--ctl-ring);
+  color: var(--ctl-fg);
+}
+.top-right > .glass::before, .zoom-ctl::before, .sidebar-toggle::before { opacity: .45; }
+.locate-btn, .glass-btn { width: 48px; height: 48px; color: var(--ctl-fg); }
+.locate-btn .ic, .sidebar-toggle .ic { width: 23px; height: 23px; stroke-width: 2.1; }
+.zoom-ctl { width: 48px; border-radius: 24px; }
+.zoom-ctl button { width: 48px; height: 44px; }
+.zoom-ctl .ic { width: 22px; height: 22px; stroke-width: 2.3; }
+.zoom-ctl .sep { width: 24px; background: var(--ctl-ring); }
+.locate-btn:hover, .zoom-ctl button:hover { background: var(--fill-2); }
+/* 켜진 상태는 틴트로 분명하게 */
+.locate-btn.active { background: var(--tint); color: #fff; box-shadow: var(--ctl-shadow), 0 0 0 3px var(--tint-soft); }
+.locate-btn.active::before, .locate-btn.active::after { display: none; }
+/* 지도 종류: 선택은 흰 알약, 나머지 글자도 또렷하게 */
+.layer-switch { padding: 4px; }
+.layer-switch button { height: 38px; padding: 0 15px; font-weight: 600; color: var(--ctl-fg-2); }
+.layer-switch button:hover:not(.active) { color: var(--ctl-fg); }
+.layer-switch button.active { background: var(--ctl-pill); color: var(--ctl-fg); box-shadow: 0 2px 8px rgba(0, 0, 0, .22); }
+.label-toggle { height: 46px; font-weight: 700; color: var(--ctl-fg); }
+
 /* ---------------------------------------------------------------- 정보 카드 */
 .info-card {
   position: absolute; z-index: 950;
@@ -487,7 +534,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
 /* ---------------------------------------------------------------- 그리기 도구 */
 .locate-btn.active { color: #fff; background: var(--tint); }
 .locate-btn.active .ic { color: #fff; }
-#btnLocate.active { color: var(--tint); background: var(--glass-bg); }
+#btnLocate.active { color: var(--tint); background: var(--ctl-bg); box-shadow: var(--ctl-shadow), inset 0 0 0 2px var(--tint); }
 #btnLocate.active .ic { color: var(--tint); }
 
 .draw-bar {
@@ -739,8 +786,14 @@ dialog form.apply-box { flex-direction: row; z-index: auto; }
   :root { --glass-bg: rgba(36, 36, 40, .95); }
 }
 /* 대비 증가: 테두리 강화, 보조 텍스트 진하게 */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --ctl-bg: rgba(250, 250, 252, .97); }
+}
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root { --ctl-bg: rgba(30, 30, 34, .97); }
+}
 @media (prefers-contrast: more) {
-  :root { --glass-bg: rgba(255, 255, 255, .92); --label-2: rgba(0, 0, 0, .78); --label-3: rgba(0, 0, 0, .6); --separator: rgba(0, 0, 0, .45); --fill: rgba(120, 120, 128, .28); }
+  :root { --ctl-bg: #fff; --ctl-ring: rgba(0, 0, 0, .7); --ctl-fg-2: rgba(0, 0, 0, .8); --glass-bg: rgba(255, 255, 255, .92); --label-2: rgba(0, 0, 0, .78); --label-3: rgba(0, 0, 0, .6); --separator: rgba(0, 0, 0, .45); --fill: rgba(120, 120, 128, .28); }
   .glass { outline: 1.5px solid rgba(0, 0, 0, .7); outline-offset: -1.5px; }
   .glass::before, .glass::after { display: none; }
   .place-label { background: #000; outline: 1px solid #fff; }
