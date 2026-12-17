@@ -229,7 +229,7 @@
   // 떠 있는 패널/카드에 가리지 않도록 보이는 영역의 중심으로 이동
   function visibleInsets() {
     const sb = $('#sidebar');
-    const left = isMobile() ? 0 : sb.getBoundingClientRect().right;
+    const left = isMobile() || $('#app').classList.contains('sidebar-collapsed') ? 0 : sb.getBoundingClientRect().right;
     return { left, bottom: 220, top: 70, right: 70 };
   }
   function focusPoint(latlng, zoom) {
@@ -648,8 +648,43 @@
     if (isNew) $('#saveNewFolder').focus();
   });
 
+  // 그림 색·굵기·글자 (저장/수정 공통)
+  function weightIndex(s) {
+    const key = s.kind === 'text' ? 't' : 'w';
+    const v = s.kind === 'text' ? s.size : s.weight;
+    let best = 0;
+    WEIGHTS.forEach((w, i) => { if (Math.abs(w[key] - v) < Math.abs(WEIGHTS[best][key] - v)) best = i; });
+    return best;
+  }
+  function setupShapeFields(shape) {
+    const isShape = !!shape;
+    $('#shapeStyleRow').classList.toggle('hidden', !isShape);
+    $('#shapeTextRow').classList.toggle('hidden', !(isShape && shape.kind === 'text'));
+    if (!isShape) return;
+    pending.color = COLORS.includes(shape.color) ? shape.color : shape.color || COLORS[0];
+    pending.wi = weightIndex(shape);
+    $('#saveText').value = shape.kind === 'text' ? shape.text : '';
+    $('#saveColors').innerHTML = COLORS.map((c) => `<button type="button" class="swatch${c === pending.color ? ' active' : ''}" data-color="${c}" style="background:${c}" aria-label="색 ${c}"></button>`).join('');
+    $('#saveWeights').innerHTML = WEIGHTS.map((w, i) => `<button type="button" class="wt${i === pending.wi ? ' active' : ''}" data-wi="${i}" aria-label="굵기 ${i + 1}"><i style="width:${w.d}px;height:${w.d}px"></i></button>`).join('');
+  }
+  $('#shapeStyleRow').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-color]');
+    const w = e.target.closest('[data-wi]');
+    if (!pending) return;
+    if (c) { pending.color = c.dataset.color; $$('#saveColors .swatch').forEach((b) => b.classList.toggle('active', b === c)); }
+    if (w) { pending.wi = +w.dataset.wi; $$('#saveWeights .wt').forEach((b) => b.classList.toggle('active', b === w)); }
+  });
+  /** 다이얼로그에서 고른 값으로 도형 갱신 */
+  function styledShape(shape) {
+    const wt = WEIGHTS[pending.wi] || WEIGHTS[1];
+    const s = { ...shape, color: pending.color, weight: wt.w };
+    if (shape.kind === 'text') { s.size = wt.t; s.text = $('#saveText').value.trim() || shape.text; }
+    return cleanShape(s) || shape;
+  }
+
   function openSaveDialog(loc) {
     pending = { mode: 'new', ...loc };
+    setupShapeFields(loc.shape);
     $('#saveTitle').textContent = loc.shape ? '그림 저장' : '장소 저장';
     $('#saveName').value = loc.name && loc.name !== '선택한 위치' ? loc.name : '';
     $('#saveMemo').value = '';
@@ -664,7 +699,8 @@
     const p = data.places.find((x) => x.id === id);
     if (!p) return;
     pending = { mode: 'edit', id };
-    $('#saveTitle').textContent = '저장 정보 수정';
+    setupShapeFields(p.shape);
+    $('#saveTitle').textContent = p.shape ? '그림 수정' : '저장 정보 수정';
     $('#saveName').value = p.name;
     $('#saveMemo').value = p.memo || '';
     $('#saveNewFolder').value = '';
@@ -694,7 +730,11 @@
         address: pending.address || '', roadAddress: pending.roadAddress || '',
         originalName: pending.name || '', createdAt: new Date().toISOString(),
       };
-      if (pending.shape) p.shape = pending.shape;
+      if (pending.shape) {
+        p.shape = styledShape(pending.shape);
+        const [clat, clng] = shapeCenter(p.shape);
+        p.lat = clat; p.lng = clng;
+      }
       data.places.push(p);
       if (pending.draftId) removeDraft(pending.draftId);
       const f = data.folders.find((x) => x.id === folderId);
@@ -704,7 +744,10 @@
       openSaved(p.id, false);
     } else {
       const p = data.places.find((x) => x.id === pending.id);
-      if (p) { p.name = name; p.folderId = folderId; p.memo = memo; }
+      if (p) {
+        p.name = name; p.folderId = folderId; p.memo = memo;
+        if (p.shape) p.shape = styledShape(p.shape);
+      }
       persist();
       toast('수정했습니다');
       if (current && current.id === pending.id) openSaved(pending.id, false);
@@ -946,8 +989,19 @@
 
   const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
   function closeSidebarOnMobile() { if (isMobile()) $('#app').classList.remove('sidebar-open'); }
-  $('#btnToggleSidebar').addEventListener('click', () => $('#app').classList.toggle('sidebar-open'));
+  // 사이드바 접기/펴기 (컴퓨터: 접기 상태 기억, 휴대폰: 열기/닫기)
+  function setCollapsed(on) {
+    $('#app').classList.toggle('sidebar-collapsed', on);
+    localStorage.setItem('satmap.sidebarCollapsed', on ? '1' : '0');
+    if (!on) setTimeout(() => $('#searchInput').focus({ preventScroll: true }), 350);
+  }
+  $('#btnToggleSidebar').addEventListener('click', () => {
+    if (isMobile()) $('#app').classList.toggle('sidebar-open');
+    else setCollapsed(false);
+  });
+  $('#btnCollapse').addEventListener('click', () => setCollapsed(true));
   $('#btnCloseSidebar').addEventListener('click', () => $('#app').classList.remove('sidebar-open'));
+  if (localStorage.getItem('satmap.sidebarCollapsed') === '1') $('#app').classList.add('sidebar-collapsed');
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
 

@@ -60,6 +60,7 @@
         <h1>위성지도</h1>
         <button id="btnGuide" class="icon-btn" title="API 키 발급 가이드" aria-label="API 키 발급 가이드"><svg class="ic"><use href="#i-help"/></svg></button>
         <button id="btnSettings" class="icon-btn" title="설정" aria-label="설정"><svg class="ic"><use href="#i-gear"/></svg></button>
+        <button id="btnCollapse" class="icon-btn desktop-only" title="패널 접기" aria-label="패널 접기"><svg class="ic"><use href="#i-sidebar"/></svg></button>
         <button id="btnCloseSidebar" class="icon-btn mobile-only" title="닫기" aria-label="닫기"><svg class="ic"><use href="#i-x"/></svg></button>
       </header>
 
@@ -95,7 +96,7 @@
       </section>
     </aside>
 
-    <button id="btnToggleSidebar" class="glass glass-btn sidebar-toggle" title="목록" aria-label="목록 열기"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+    <button id="btnToggleSidebar" class="glass glass-btn sidebar-toggle" title="검색 · 저장목록 열기" aria-label="검색 · 저장목록 열기"><svg class="ic"><use href="#i-sidebar"/></svg></button>
 
     <div class="top-right">
       <div class="glass segmented layer-switch" role="radiogroup" aria-label="지도 종류">
@@ -158,6 +159,15 @@
         <label class="field hidden" id="newFolderRow"><span>새 폴더 이름</span>
           <input id="saveNewFolder" maxlength="40" />
         </label>
+        <label class="field hidden" id="shapeTextRow"><span>글자 내용</span>
+          <input id="saveText" maxlength="60" />
+        </label>
+        <div class="field hidden" id="shapeStyleRow"><span>색 · 굵기</span>
+          <div class="style-row">
+            <div id="saveColors" class="db-colors" role="group" aria-label="색"></div>
+            <div id="saveWeights" class="db-weights" role="group" aria-label="굵기"></div>
+          </div>
+        </div>
         <label class="field"><span>메모</span>
           <textarea id="saveMemo" rows="2" maxlength="300" placeholder="선택 사항"></textarea>
         </label>

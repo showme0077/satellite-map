@@ -39,7 +39,8 @@
   --r-inner: calc(var(--r-outer) - var(--pad));   /* 20px: 그룹 */
   --r-item: calc(var(--r-inner) - 6px);           /* 14px: 행 */
   --gap: 12px;              /* 화면 가장자리와의 간격 */
-  --sidebar-w: 360px;
+  --panel-w: 360px;
+  --sidebar-w: var(--panel-w);  /* 지도 위 요소 배치용 (접으면 0에 가깝게) */
 
   --ease-spring: cubic-bezier(.32, .72, 0, 1);
   --ease-bounce: cubic-bezier(.34, 1.4, .64, 1);
@@ -81,6 +82,16 @@ input, select, textarea { font: inherit; color: inherit; }
 .ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .spacer { flex: 1; }
 .mobile-only, .icon-btn.mobile-only { display: none; }
+
+/* 사이드바 접기 (컴퓨터) */
+@media (min-width: 761px) {
+  #app.sidebar-collapsed { --sidebar-w: calc(-1 * var(--gap)); }
+  #app.sidebar-collapsed #sidebar { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none; }
+  #app.sidebar-collapsed .sidebar-toggle { display: grid; animation: glass-in .45s var(--ease-spring) both; }
+}
+.info-card, .draw-bar { transition: left .5s var(--ease-spring), width .5s var(--ease-spring), bottom .3s; }
+.style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 2px 4px; }
+.style-row .db-weights { margin-left: auto; }
 
 /* ---------------------------------------------------------------- 유리 재질 */
 .glass {
@@ -128,7 +139,7 @@ input, select, textarea { font: inherit; color: inherit; }
   top: calc(var(--gap) + env(safe-area-inset-top));
   left: calc(var(--gap) + env(safe-area-inset-left));
   bottom: calc(var(--gap) + env(safe-area-inset-bottom));
-  width: var(--sidebar-w);
+  width: var(--panel-w);
   padding: var(--pad);
   display: flex; flex-direction: column; gap: 8px;
   transition: transform .5s var(--ease-spring), opacity .3s;
@@ -401,6 +412,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
 @media (max-width: 760px) {
   :root { --gap: 8px; --r-outer: 32px; }
   .mobile-only, .icon-btn.mobile-only { display: inline-grid; }
+  .desktop-only, .icon-btn.desktop-only { display: none; }
   #sidebar { width: auto; right: calc(var(--gap) + env(safe-area-inset-right)); max-width: 440px; transform: translateX(calc(-100% - 24px)); opacity: 0; animation: none; }
   #app.sidebar-open #sidebar { transform: none; opacity: 1; }
   .sidebar-toggle { display: grid; }
