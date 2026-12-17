@@ -549,11 +549,14 @@
   function renderInfo() {
     const c = current;
     const card = $('#infoCard');
-    if (!c) { card.classList.add('hidden'); return; }
+    if (!c) { card.classList.add('hidden'); syncPeek(); return; }
+    const key = c.type + ':' + (c.id || c.draftId || c.lat + ',' + c.lng);
+    if (key !== renderInfo.key) { renderInfo.key = key; setCardExpanded(false, true); }
     const folder = c.type === 'saved' ? data.folders.find((f) => f.id === data.places.find((p) => p.id === c.id)?.folderId) : null;
-    if (c.shape) { renderShapeInfo(c, folder); card.classList.remove('hidden'); return; }
+    if (c.shape) { renderShapeInfo(c, folder); card.classList.remove('hidden'); syncPeek(); return; }
     $('#infoBody').innerHTML = `
       <h3>${c.type === 'saved' ? ic('pin') : ''}<span>${esc(c.title || '선택한 위치')}</span></h3>
+      <p class="peek">${esc(c.roadAddress || c.address || (c.loading ? '주소 조회 중…' : fmtCoord(c.lat, c.lng)))}</p>
       <p class="subtitle">${[folder ? esc(folder.name) + ' 폴더' : '', esc(c.category || '')].filter(Boolean).join(' · ') || (c.type === 'saved' ? '' : '검색한 위치')}</p>
       <div class="rows">
       <div class="row"><b>도로명</b><span>${esc(c.roadAddress || (c.loading ? '조회 중…' : '-'))}${c.zone ? ` <span class="muted">(${esc(c.zone)})</span>` : ''}</span></div>
@@ -571,6 +574,7 @@
         ${c.url ? `<button data-act="kakao" class="btn-capsule square" aria-label="카카오맵 상세">${ic('external')}</button>` : ''}
       </div>`;
     card.classList.remove('hidden');
+    syncPeek();
   }
 
   function renderShapeInfo(c, folder) {
@@ -579,6 +583,7 @@
     const addr = c.roadAddress || c.address || (c.loading ? '조회 중…' : '-');
     $('#infoBody').innerHTML = `
       <h3><span class="shape-ic" style="color:${color}">${ic(SHAPE_ICON[s.kind])}</span><span>${esc(c.title)}</span></h3>
+      <p class="peek">${esc([shapeSummary(s), addr].join(' · '))}</p>
       <p class="subtitle">${[folder ? esc(folder.name) + ' 폴더' : '', SHAPE_LABEL[s.kind], c.type === 'temp' ? '저장 안 됨' : ''].filter(Boolean).join(' · ')}</p>
       <div class="rows">
         ${shapeStats(s).map(([k, v]) => `<div class="row"><b>${k}</b><span>${esc(v)}</span></div>`).join('')}
@@ -609,7 +614,62 @@
       navigator.clipboard?.writeText(text).then(() => toast('복사했습니다: ' + text), () => toast(text));
     }
   });
-  $('#infoClose').addEventListener('click', () => { current = null; tempLayer.clearLayers(); renderInfo(); });
+  $('#infoClose').addEventListener('click', closeCard);
+  function closeCard() { current = null; tempLayer.clearLayers(); renderInfo(); }
+
+  // ---------- 휴대폰: 아래 카드 (작게 = 이름·주소만 / 끌어올리거나 누르면 크게)
+  let cardExpanded = false;
+  function setCardExpanded(on, quiet = false) {
+    cardExpanded = on;
+    const card = $('#infoCard');
+    card.classList.toggle('expanded', on);
+    const g = $('#infoGrab');
+    g.setAttribute('aria-expanded', String(on));
+    g.setAttribute('aria-label', on ? '작게 보기' : '자세히 보기');
+    if (on && !quiet && isMobile()) setMobileOpen(false); // 크게 펼치면 검색 목록은 접기
+    syncPeek();
+  }
+  /** 목록을 펼칠 때 아래 작은 카드 높이만큼 비워 두기 */
+  function syncPeek() {
+    const card = $('#infoCard');
+    const show = isMobile() && !card.classList.contains('hidden') && !cardExpanded;
+    document.documentElement.style.setProperty('--peek-h', show ? card.offsetHeight + 'px' : '0px');
+  }
+  addEventListener('resize', syncPeek);
+
+  (() => {
+    const card = $('#infoCard');
+    let y0 = null, dy = 0, moved = false, tapHead = false;
+    card.addEventListener('pointerdown', (e) => {
+      if (!isMobile() || e.target.closest('button:not(.grabber), a, input')) return;
+      tapHead = !cardExpanded || !!e.target.closest('h3, .grabber, .subtitle');
+      y0 = e.clientY; dy = 0; moved = false;
+      card.setPointerCapture(e.pointerId);
+      card.classList.add('dragging');
+    });
+    card.addEventListener('pointermove', (e) => {
+      if (y0 === null) return;
+      dy = e.clientY - y0;
+      if (Math.abs(dy) > 6) moved = true;
+      // 손가락을 따라 살짝 움직임 (위로는 저항감)
+      const t = dy < 0 ? -Math.sqrt(-dy) * 3 : dy;
+      card.style.translate = `0 ${t}px`;
+    });
+    const end = () => {
+      if (y0 === null) return;
+      card.classList.remove('dragging');
+      card.style.translate = '';
+      y0 = null;
+      if (!moved) { if (tapHead) setCardExpanded(!cardExpanded); return; } // 누르기 = 펼치기 / 제목 누르기 = 접기
+      if (dy < -30 && !cardExpanded) setCardExpanded(true);
+      else if (dy > 30 && cardExpanded) setCardExpanded(false);
+      else if (dy > 70 && !cardExpanded) closeCard(); // 작은 카드를 아래로 밀면 닫기
+    };
+    card.addEventListener('pointerup', end);
+    card.addEventListener('pointercancel', () => { y0 = null; card.classList.remove('dragging'); card.style.translate = ''; });
+    // 키보드: 손잡이 버튼
+    $('#infoGrab').addEventListener('click', (e) => { if (e.detail === 0) setCardExpanded(!cardExpanded); });
+  })();
 
   // 지도 클릭 → 그 지점 주소 조회
   map.on('click', (e) => {
@@ -993,6 +1053,7 @@
   // 휴대폰: 위쪽 검색바 + 아래로 펼쳐지는 목록
   function setMobileOpen(on) {
     $('#app').classList.toggle('sidebar-open', on);
+    if (on && cardExpanded) setCardExpanded(false); // 목록을 펼치면 카드는 다시 작게
     const b = $('#btnCloseSidebar');
     b.setAttribute('aria-expanded', String(on));
     b.title = on ? '목록 접기' : '목록 펼치기';

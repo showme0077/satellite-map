@@ -376,6 +376,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .info-card .rows { background: var(--fill-3); border-radius: var(--r-inner); padding: 4px 14px; }
 .info-card .row { display: flex; gap: 12px; padding: 8px 0; font-size: 14px; border-bottom: .5px solid var(--separator); }
 .info-card .row:last-child { border-bottom: none; }
+.info-card .grabber, .info-card .peek { display: none; }
+.info-card .peek { margin: 2px 40px 0 2px; font-size: 14px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .info-card .row b { flex-shrink: 0; width: 56px; color: var(--label-2); font-weight: 500; }
 .info-card .row span { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .info-card .memo { font-size: 14px; background: var(--fill-3); padding: 10px 14px; border-radius: var(--r-inner); margin-top: 8px; white-space: pre-wrap; }
@@ -536,10 +538,28 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
   #app.sidebar-open .list-toggle .ic { transform: rotate(-90deg); }
   .list-toggle { color: var(--label); }
   .sidebar-toggle, #app.sidebar-collapsed .sidebar-toggle { display: none; }
-  /* 목록을 펼친 동안엔 겹치는 카드·지도 버튼을 잠시 숨김 */
-  .info-card, .top-right { transition: opacity .25s, transform .35s var(--ease-spring); }
-  #app.sidebar-open .info-card { opacity: 0; transform: translateY(24px); pointer-events: none; }
+  /* 목록을 펼치면 아래 작은 카드 위까지만 내려오게 (겹치지 않음) */
+  #app.sidebar-open #sidebar {
+    height: min(600px, calc(100dvh - var(--gap) * 3 - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--peek-h, 0px)));
+  }
+  .top-right { transition: opacity .25s; }
   #app.sidebar-open .top-right { opacity: 0; pointer-events: none; }
+  /* 아래 카드: 작게(이름·주소) ↔ 크게(전체) */
+  .info-card { touch-action: none; user-select: none; -webkit-user-select: none; padding-top: 22px; transition: translate .35s var(--ease-spring); }
+  .info-card.dragging { transition: none; }
+  .info-card .grabber {
+    display: block; position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 3;
+    width: 80px; height: 20px; padding: 0; cursor: grab;
+  }
+  .info-card .grabber::before { content: ""; display: block; width: 36px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: var(--label-3); }
+  .info-card .close { top: 14px; }
+  .info-card .peek { display: block; }
+  .info-card:not(.expanded) { padding-bottom: 14px; cursor: pointer; }
+  .info-card:not(.expanded) h3 { font-size: 18px; }
+  .info-card:not(.expanded) :is(.subtitle, .rows, .memo, .btns) { display: none; }
+  .info-card.expanded .peek { display: none; }
+  .info-card.expanded :is(.subtitle, .rows, .memo, .btns) { animation: peek-in .35s var(--ease-spring) both; }
+  @keyframes peek-in { from { opacity: 0; transform: translateY(8px); } }
   #app.sidebar-open .top-right > * { pointer-events: none; }
   /* 지도 컨트롤은 검색바 아래로 */
   .top-right { gap: 6px; top: calc(var(--gap) + env(safe-area-inset-top) + 64px); }
