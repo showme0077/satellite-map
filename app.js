@@ -55,7 +55,10 @@
   };
   function shapeStats(s) {
     if (s.kind === 'line') return [['길이', fmtLen(pathLength(s.points))]];
-    if (s.kind === 'pen') return [['길이', fmtLen(s.points.reduce((t, st) => t + pathLength(st), 0))]];
+    if (s.kind === 'pen') {
+      const len = ['길이', fmtLen(s.points.reduce((t, st) => t + pathLength(st), 0))];
+      return s.closed ? [['면적', fmtArea(ringArea(s.points[0]))], len] : [len];
+    }
     if (s.kind === 'polygon') return [['면적', fmtArea(ringArea(s.points))], ['둘레', fmtLen(pathLength([...s.points, s.points[0]]))]];
     if (s.kind === 'circle') return [['반지름', fmtLen(s.radius)], ['면적', fmtArea(Math.PI * s.radius * s.radius)]];
     if (s.kind === 'text') return [['내용', s.text]];
@@ -89,6 +92,7 @@
     if (s.kind === 'pen') {
       if (!Array.isArray(s.points) || !s.points.length || !s.points.every((st) => Array.isArray(st) && st.length && st.every(isLL))) return null;
       o.points = s.points.map((st) => st.map(pt));
+      if (s.closed === true && o.points.length === 1 && o.points[0].length >= 3) o.closed = true;
     }
     if (s.kind === 'circle' || s.kind === 'text') {
       if (!isLL(s.center)) return null;
@@ -119,13 +123,14 @@
       html: `<div class="map-text" style="color:${s.color};font-size:${s.size}px">${esc(s.text)}</div>`,
     });
   }
-  /** 도형 → Leaflet 레이어 */
+  /** 도형 → Leaflet 레이어 (그림은 눌리지 않음: 그림 위에도 핀을 꽂을 수 있게. 선택은 그리기 '편집'에서) */
   function shapeLayer(s) {
-    const st = { color: s.color, weight: s.weight || 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round', bubblingMouseEvents: false };
+    const st = { color: s.color, weight: s.weight || 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false, shape: true };
+    if (s.kind === 'pen' && s.closed) return L.polygon(s.points[0], { ...st, fillColor: s.color, fillOpacity: 0.18 });
     if (s.kind === 'line' || s.kind === 'pen') return L.polyline(s.points, st);
     if (s.kind === 'polygon') return L.polygon(s.points, { ...st, fillColor: s.color, fillOpacity: 0.22 });
     if (s.kind === 'circle') return L.circle(s.center, { ...st, radius: s.radius, fillColor: s.color, fillOpacity: 0.18 });
-    if (s.kind === 'text') return L.marker(s.center, { icon: textIcon(s), keyboard: false, capture: { type: 'text', text: s.text, color: s.color, size: s.size } });
+    if (s.kind === 'text') return L.marker(s.center, { icon: textIcon(s), keyboard: false, interactive: false, shape: true, capture: { type: 'text', text: s.text, color: s.color, size: s.size } });
     return null;
   }
   const pinMarker = (latlng, saved, opts = {}) => L.marker(latlng, {
@@ -252,8 +257,7 @@
       if (p.shape) {
         const lyr = shapeLayer(p.shape);
         if (!lyr) return;
-        lyr.on('click', (e) => { L.DomEvent.stopPropagation(e); if (!draw.active) openSaved(p.id, false); });
-        if (p.shape.kind !== 'text') lyr.bindTooltip(esc(p.name), { permanent: true, direction: 'center', className: 'place-label' });
+        if (p.shape.kind !== 'text') lyr.bindTooltip(`<span data-sid="s:${p.id}">${esc(p.name)}</span>`, { permanent: true, direction: 'center', className: 'place-label sel-label' });
         lyr.addTo(savedLayer);
         savedMarkers.set(p.id, lyr);
         return;
@@ -264,6 +268,7 @@
       m.addTo(savedLayer);
       savedMarkers.set(p.id, m);
     });
+    if (draw.sel) refreshSelection();
   }
 
   // ---------------------------------------------------------------- 카카오 SDK
@@ -588,7 +593,6 @@
       <div class="rows">
         ${shapeStats(s).map(([k, v]) => `<div class="row"><b>${k}</b><span>${esc(v)}</span></div>`).join('')}
         <div class="row"><b>${c.regionOnly ? '행정구역' : '주소'}</b><span>${esc(addr)}${s.kind === 'text' ? '' : ' <span class="muted">(가운데 기준)</span>'}</span></div>
-        <div class="row"><b>좌표</b><span class="coord">${fmtCoord(c.lat, c.lng)}</span></div>
       </div>
       ${c.memo ? `<div class="memo">${esc(c.memo)}</div>` : ''}
       <div class="btns">
@@ -617,56 +621,105 @@
   $('#infoClose').addEventListener('click', closeCard);
   function closeCard() { current = null; tempLayer.clearLayers(); renderInfo(); }
 
-  // ---------- 휴대폰: 아래 카드 (작게 = 이름·주소만 / 끌어올리거나 누르면 크게)
+  // ---------- 휴대폰: 아래 카드 (작게 = 이름·주소만 / 끌어올리거나 누르면 크게, 손가락을 따라 높이가 바뀜)
   let cardExpanded = false;
+  const cardEl = $('#infoCard');
+  /** 카드를 접거나 편 직후 이어지는 '클릭'이 지도에 닿아 핀이 찍히지 않게 막기 */
+  let clickBlockUntil = 0;
+  function blockClicks(ms = 450) { clickBlockUntil = Date.now() + ms; }
+  window.addEventListener('click', (e) => {
+    // 지도 위로 새어 나간 클릭만 막음 (버튼·도구 막대는 그대로)
+    if (Date.now() < clickBlockUntil && e.target.closest('#map') && !e.target.closest('.sel-actions')) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+
+  function cardHeights() {
+    const peek = cardEl.querySelector('.peek');
+    if (!peek || cardEl.classList.contains('hidden')) return null;
+    const prev = cardEl.style.height;
+    cardEl.style.height = 'auto';
+    const full = Math.min(cardEl.offsetHeight, innerHeight - 96);
+    cardEl.style.height = prev;
+    const compact = Math.ceil(peek.offsetTop + peek.offsetHeight + 14);
+    return { compact, full: Math.max(full, compact + 1) };
+  }
+  function setCardHeight(h, hs) {
+    cardEl.style.height = h + 'px';
+    const p = Math.max(0, Math.min(1, (h - hs.compact) / (hs.full - hs.compact)));
+    cardEl.style.setProperty('--p', p.toFixed(3));
+  }
+  function layoutCard() {
+    if (!isMobile()) { cardEl.style.height = ''; cardEl.style.removeProperty('--p'); return; }
+    const hs = cardHeights();
+    if (!hs) return;
+    setCardHeight(cardExpanded ? hs.full : hs.compact, hs);
+    cardEl.classList.toggle('scrolly', cardExpanded && hs.full >= innerHeight - 96);
+  }
   function setCardExpanded(on, quiet = false) {
     cardExpanded = on;
-    const card = $('#infoCard');
-    card.classList.toggle('expanded', on);
-    const g = $('#infoGrab');
-    g.setAttribute('aria-expanded', String(on));
-    g.setAttribute('aria-label', on ? '작게 보기' : '자세히 보기');
+    cardEl.classList.toggle('expanded', on);
+    const gb = $('#infoGrab');
+    gb.setAttribute('aria-expanded', String(on));
+    gb.setAttribute('aria-label', on ? '작게 보기' : '자세히 보기');
     if (on && !quiet && isMobile()) setMobileOpen(false); // 크게 펼치면 검색 목록은 접기
     syncPeek();
   }
-  /** 목록을 펼칠 때 아래 작은 카드 높이만큼 비워 두기 */
+  /** 카드 높이 맞추고, 목록을 펼칠 때 아래 작은 카드 높이만큼 비워 두기 */
   function syncPeek() {
-    const card = $('#infoCard');
-    const show = isMobile() && !card.classList.contains('hidden') && !cardExpanded;
-    document.documentElement.style.setProperty('--peek-h', show ? card.offsetHeight + 'px' : '0px');
+    layoutCard();
+    const show = isMobile() && !cardEl.classList.contains('hidden') && !cardExpanded;
+    const hs = show && cardHeights();
+    document.documentElement.style.setProperty('--peek-h', hs ? hs.compact + 'px' : '0px');
   }
   addEventListener('resize', syncPeek);
 
   (() => {
-    const card = $('#infoCard');
-    let y0 = null, dy = 0, moved = false, tapHead = false;
-    card.addEventListener('pointerdown', (e) => {
-      if (!isMobile() || e.target.closest('button:not(.grabber), a, input')) return;
+    let y0 = null, dy = 0, moved = false, tapHead = false, h0 = 0, hs = null, samples = [];
+    cardEl.addEventListener('pointerdown', (e) => {
+      if (!isMobile() || !e.isPrimary || e.target.closest('button:not(.grabber), a, input')) return;
+      if (cardEl.classList.contains('scrolly') && e.target.closest('.rows')) return; // 긴 카드는 안에서 스크롤
       tapHead = !cardExpanded || !!e.target.closest('h3, .grabber, .subtitle');
-      y0 = e.clientY; dy = 0; moved = false;
-      card.setPointerCapture(e.pointerId);
-      card.classList.add('dragging');
+      hs = cardHeights();
+      if (!hs) return;
+      y0 = e.clientY; dy = 0; moved = false; h0 = cardEl.offsetHeight;
+      samples = [[e.timeStamp, e.clientY]];
+      cardEl.setPointerCapture(e.pointerId);
+      cardEl.classList.add('dragging');
     });
-    card.addEventListener('pointermove', (e) => {
+    cardEl.addEventListener('pointermove', (e) => {
       if (y0 === null) return;
       dy = e.clientY - y0;
       if (Math.abs(dy) > 6) moved = true;
-      // 손가락을 따라 살짝 움직임 (위로는 저항감)
-      const t = dy < 0 ? -Math.sqrt(-dy) * 3 : dy;
-      card.style.translate = `0 ${t}px`;
+      if (!moved) return;
+      samples.push([e.timeStamp, e.clientY]);
+      if (samples.length > 5) samples.shift();
+      let h = h0 - dy;
+      if (h > hs.full) h = hs.full + (h - hs.full) * 0.25; // 끝에서는 고무줄처럼
+      if (h >= hs.compact) { setCardHeight(h, hs); cardEl.style.translate = ''; cardEl.style.opacity = ''; }
+      else { // 작은 상태에서 더 내리면 아래로 밀려나며 흐려짐 (손을 떼면 닫힘)
+        setCardHeight(hs.compact, hs);
+        cardEl.style.translate = `0 ${hs.compact - h}px`;
+        cardEl.style.opacity = String(Math.max(0.3, 1 - (hs.compact - h) / 160));
+      }
     });
-    const end = () => {
+    const end = (e) => {
       if (y0 === null) return;
-      card.classList.remove('dragging');
-      card.style.translate = '';
+      cardEl.classList.remove('dragging');
+      cardEl.style.translate = ''; cardEl.style.opacity = '';
       y0 = null;
+      blockClicks(); // 손을 뗀 뒤 지도에 클릭이 전달되어 핀이 찍히는 문제 방지
       if (!moved) { if (tapHead) setCardExpanded(!cardExpanded); return; } // 누르기 = 펼치기 / 제목 누르기 = 접기
-      if (dy < -30 && !cardExpanded) setCardExpanded(true);
-      else if (dy > 30 && cardExpanded) setCardExpanded(false);
-      else if (dy > 70 && !cardExpanded) closeCard(); // 작은 카드를 아래로 밀면 닫기
+      const [t1, y1] = samples[0], [t2, y2] = samples[samples.length - 1];
+      const v = (y2 - y1) / Math.max(1, t2 - t1); // px/ms (+ = 아래로)
+      const h = h0 - dy;
+      if (h < hs.compact - 50 && !cardExpanded) { closeCard(); return; }
+      const open = v < -0.35 ? true : v > 0.35 ? false : h > (hs.compact + hs.full) / 2;
+      if (open === cardExpanded) layoutCard(); else setCardExpanded(open);
+      if (e && e.type === 'pointercancel') layoutCard();
     };
-    card.addEventListener('pointerup', end);
-    card.addEventListener('pointercancel', () => { y0 = null; card.classList.remove('dragging'); card.style.translate = ''; });
+    cardEl.addEventListener('pointerup', end);
+    cardEl.addEventListener('pointercancel', end);
+    // 터치 후 따라오는 마우스 호환 이벤트(click)를 막음
+    cardEl.addEventListener('touchend', (e) => { if (isMobile() && !e.target.closest('button:not(.grabber), a, input')) e.preventDefault(); }, { passive: false });
     // 키보드: 손잡이 버튼
     $('#infoGrab').addEventListener('click', (e) => { if (e.detail === 0) setCardExpanded(!cardExpanded); });
   })();
@@ -797,12 +850,12 @@
         p.lat = clat; p.lng = clng;
       }
       data.places.push(p);
-      if (pending.draftId) removeDraft(pending.draftId);
+      if (pending.draftId) removeDraft(pending.draftId, false);
       const f = data.folders.find((x) => x.id === folderId);
       if (f) { f.hidden = false; f.collapsed = false; }
       persist();
       toast(`'${name}' 저장됨`);
-      openSaved(p.id, false);
+      if (draw.active) { draw.tool === 'select' ? select('s:' + p.id) : (current = null, renderInfo()); } else openSaved(p.id, false);
     } else {
       const p = data.places.find((x) => x.id === pending.id);
       if (p) {
@@ -1161,22 +1214,30 @@
 
   // ---------------------------------------------------------------- 그리기
   const draftLayer = L.layerGroup().addTo(map);
+  const selLayer = L.layerGroup().addTo(map); // 선택 표시 · 이동/지우기 손잡이
   const drafts = new Map(); // id -> { shape, layer }
   const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#007aff', '#af52de', '#ffffff'];
   const WEIGHTS = [{ w: 3, t: 16, d: 5 }, { w: 5, t: 22, d: 8 }, { w: 9, t: 30, d: 12 }];
+  const ERASER_R = [10, 16, 26]; // 지우개 반지름(px) = 굵기 3단계
+  const LP_MS = 380; // 길게 누르기 → 확대경
+  const coarse = () => matchMedia('(pointer: coarse)').matches;
   const HINTS = {
-    line: '지도를 눌러 점을 찍어요. 마지막 점을 한 번 더 누르거나 [완료]로 끝내요.',
-    polygon: '꼭짓점을 차례로 찍어요. 첫 점을 다시 누르거나 [완료]로 닫아요.',
-    circle: '가운데를 누른 다음, 원의 가장자리를 한 번 더 눌러요.',
-    pen: '손가락이나 마우스로 자유롭게 그려요. 다 그리면 [완료]를 눌러요. (펜을 쓰는 동안 지도는 확대/축소 버튼으로만 움직여요)',
-    text: '글자를 넣을 곳을 눌러요.',
+    select: '그림을 눌러 선택해요. ✥를 끌면 옮겨지고 🗑로 지워져요. 겹쳐 있으면 길이·면적 라벨을 누르세요. 선택한 그림은 색·굵기도 바꿀 수 있어요.',
+    eraser: '문지르면 지워져요. 펜은 지나간 부분만, 다른 그림은 통째로 지워져요. 굵기로 지우개 크기를 골라요.',
+    line: '지도를 눌러 점을 찍어요. 마지막 점을 한 번 더 누르면 끝나고, 첫 점에 닿으면 도형(면적)이 돼요. 길게 누르면 확대경이 떠요.',
+    polygon: '꼭짓점을 차례로 찍어요. 첫 점을 다시 누르거나 [완료]로 닫아요. 길게 누르면 확대경이 떠요.',
+    circle: '가운데를 누른 채 끌면 원이 그려져요. (가운데를 누르고 → 가장자리를 눌러도 돼요. 길게 누르면 확대경)',
+    pen: '손가락이나 마우스로 자유롭게 그려요. 끝을 시작점에 닿게 그리면 면적도 재요. (펜을 쓰는 동안 지도는 두 손가락이나 확대/축소 버튼으로 움직여요)',
+    text: '글자를 넣을 곳을 눌러요. 길게 누르면 확대경으로 정확한 위치를 고를 수 있어요.',
   };
   const draw = {
     active: false, tool: localStorage.getItem('satmap.drawTool') || 'line',
     color: localStorage.getItem('satmap.drawColor') || COLORS[0], wi: +(localStorage.getItem('satmap.drawWeight') ?? 1),
     pts: [], strokes: [], stroke: null, center: null, cursor: null,
     preview: L.layerGroup().addTo(map), livePen: null,
+    sel: null, history: [],
   };
+  if (!HINTS[draw.tool]) draw.tool = 'line';
   if (!COLORS.includes(draw.color)) draw.color = COLORS[0];
   if (!WEIGHTS[draw.wi]) draw.wi = 1;
   const drawBar = $('#drawBar');
@@ -1189,16 +1250,236 @@
     $$('#drawBar [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === draw.tool));
     $$('#dbColors .swatch').forEach((b) => b.classList.toggle('active', b.dataset.color === draw.color));
     $$('#dbWeights .wt').forEach((b) => b.classList.toggle('active', +b.dataset.wi === draw.wi));
-    $('#dbHint').textContent = draw.lastMsg && !inProgress() ? `${draw.lastMsg} · 끝내면 저장할 수 있어요` : HINTS[draw.tool];
+    drawBar.dataset.mode = draw.tool;
+    let hint = HINTS[draw.tool];
+    const it = itemOf(draw.sel);
+    if (draw.tool === 'select' && it) hint = `선택: ${it.saved ? esc(it.place.name) + ' · ' : ''}${shapeSummary(it.shape)} — ✥ 끌어서 옮기기 · ${it.saved ? '✎ 정보 수정' : '★ 저장'} · 🗑 지우기${it.shape.kind === 'text' ? ' · T 글자 고치기' : ''}`;
+    else if (draw.lastMsg && !inProgress()) hint = `${draw.lastMsg} · 끝내면 저장할 수 있어요`;
+    $('#dbHint').textContent = hint;
     $('#drawDone').disabled = !inProgress();
-    $('#drawUndo').disabled = !inProgress() && !drafts.size;
+    $('#drawUndo').disabled = !inProgress() && !draw.history.length;
   }
   const inProgress = () => draw.pts.length > 0 || draw.strokes.length > 0 || !!draw.center;
   const drawStyle = () => ({ color: draw.color, weight: WEIGHTS[draw.wi].w, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false, capture: false });
+  const curStyle = () => ({ color: draw.color, weight: WEIGHTS[draw.wi].w });
 
+  // ---------- 그림 항목: 저장 전 'd:id' / 저장됨 's:id'
+  function itemOf(key) {
+    if (!key) return null;
+    const id = key.slice(2);
+    if (key[0] === 'd') { const d = drafts.get(id); return d ? { key, id, saved: false, shape: d.shape, layer: d.layer } : null; }
+    const p = data.places.find((x) => x.id === id && x.shape);
+    const layer = savedMarkers.get(id);
+    return p && layer ? { key, id, saved: true, shape: p.shape, layer, place: p } : null;
+  }
+  function allItems() {
+    const out = [];
+    drafts.forEach((d, id) => out.push({ key: 'd:' + id, id, saved: false, shape: d.shape, layer: d.layer }));
+    data.places.forEach((p) => {
+      const layer = p.shape && savedMarkers.get(p.id);
+      if (layer) out.push({ key: 's:' + p.id, id: p.id, saved: true, shape: p.shape, layer, place: p });
+    });
+    return out;
+  }
+  function pushHistory(undo) {
+    draw.history.push(undo);
+    if (draw.history.length > 100) draw.history.shift();
+    if (draw.active) syncDrawBar();
+  }
+
+  // ---------- 화면 좌표 계산 (선택 · 지우개)
+  const cp = (ll) => map.latLngToContainerPoint(ll);
+  const toLL = (p) => { const r = map.containerPointToLatLng(p); return [r.lat, r.lng]; };
+  function distSeg(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  }
+  function inRing(p, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i], b = ring[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+  const circlePx = (s) => { const c = cp(s.center); return { c, r: c.distanceTo(cp([s.center[0] + s.radius / 111320, s.center[1]])) }; };
+  function textBox(it) {
+    const el = it.layer.getElement && it.layer.getElement();
+    const t = el && el.querySelector('.map-text');
+    if (!t) { const c = cp(it.shape.center); return L.bounds([c.x - 10, c.y - 10], [c.x + 10, c.y + 10]); }
+    const r = t.getBoundingClientRect(), m = map.getContainer().getBoundingClientRect();
+    return L.bounds([r.left - m.left, r.top - m.top], [r.right - m.left, r.bottom - m.top]);
+  }
+  function pxBounds(it) {
+    const s = it.shape;
+    if (s.kind === 'text') return textBox(it);
+    if (s.kind === 'circle') { const { c, r } = circlePx(s); return L.bounds([c.x - r, c.y - r], [c.x + r, c.y + r]); }
+    return L.bounds((s.kind === 'pen' ? s.points.flat() : s.points).map(cp));
+  }
+  /** 점 p에서 그림까지의 거리(px). 안쪽이면 0 */
+  function hitDist(it, p) {
+    const s = it.shape, hw = (s.weight || 4) / 2;
+    if (s.kind === 'text') {
+      const b = textBox(it);
+      return Math.hypot(Math.max(b.min.x - p.x, 0, p.x - b.max.x), Math.max(b.min.y - p.y, 0, p.y - b.max.y));
+    }
+    if (s.kind === 'circle') { const { c, r } = circlePx(s); return Math.max(0, c.distanceTo(p) - r - hw); }
+    const rings = s.kind === 'pen' ? s.points : [s.points];
+    let d = Infinity;
+    rings.forEach((ring) => {
+      const px = ring.map(cp);
+      if ((s.kind === 'polygon' || s.closed) && px.length >= 3) {
+        if (inRing(p, px)) d = 0;
+        px.push(px[0]);
+      }
+      if (px.length === 1) d = Math.min(d, px[0].distanceTo(p));
+      for (let i = 1; i < px.length; i++) d = Math.min(d, distSeg(p, px[i - 1], px[i]));
+    });
+    return Math.max(0, d - hw);
+  }
+  function hitTest(p, tol) {
+    let best = null, bd = Infinity, ba = Infinity;
+    allItems().forEach((it) => {
+      const d = hitDist(it, p);
+      if (d > tol) return;
+      const b = pxBounds(it), a = Math.max(1, (b.max.x - b.min.x) * (b.max.y - b.min.y));
+      // 더 가까운 것, 비슷하면 더 작은 그림 (큰 도형 안의 작은 그림을 고를 수 있게)
+      if (d < bd - 3 || (d <= bd + 3 && a < ba)) { best = it; bd = d; ba = a; }
+    });
+    return best;
+  }
+
+  // ---------- 그림 고치기 (저장 전 · 저장됨 공통, 되돌리기 기록)
+  const shiftLL = (ll, d) => toLL(cp(ll).add(d));
+  function translateShape(s, d) {
+    const o = { ...s };
+    if (s.center) o.center = shiftLL(s.center, d);
+    if (s.kind === 'pen') o.points = s.points.map((st) => st.map((q) => shiftLL(q, d)));
+    else if (s.points) o.points = s.points.map((q) => shiftLL(q, d));
+    return o;
+  }
+  function applyGeometry(layer, s) {
+    if (s.kind === 'circle' || s.kind === 'text') layer.setLatLng(s.center);
+    else if (s.kind === 'pen' && s.closed) layer.setLatLngs(s.points[0]);
+    else layer.setLatLngs(s.points);
+  }
+  function updateShape(key, shape, record = true) {
+    const s = cleanShape(shape);
+    const it = itemOf(key);
+    if (!s || !it) return;
+    const old = it.shape;
+    if (record) pushHistory(() => updateShape(key, old, false));
+    const [lat, lng] = shapeCenter(s);
+    if (!it.saved) {
+      const d = drafts.get(it.id);
+      d.layer.remove();
+      d.shape = s;
+      d.layer = draftLayerOf(it.id, s).addTo(draftLayer);
+      if (draw.sel === key) refreshSelection();
+    } else {
+      const p = it.place;
+      const moved = Math.abs(p.lat - lat) > 1e-7 || Math.abs(p.lng - lng) > 1e-7;
+      p.shape = s; p.lat = lat; p.lng = lng;
+      persist(); // 저장목록·지도 다시 그림 (선택 표시도 갱신됨)
+      if (moved) {
+        reverseGeocode(lat, lng).then((a) => {
+          if (!a || p.lat !== lat || p.lng !== lng) return;
+          p.address = a.jibun; p.roadAddress = a.road;
+          localStorage.setItem(STORE_KEY, JSON.stringify(data));
+          renderSaved();
+          if (current && current.id === p.id) { current.address = a.jibun; current.roadAddress = a.road; renderInfo(); }
+        });
+      }
+    }
+    if (current && (current.draftId === it.id || current.id === it.id)) {
+      current.shape = s; current.lat = lat; current.lng = lng;
+      if (s.kind === 'text' && !it.saved) current.title = defaultShapeName(s);
+      renderInfo();
+    }
+    if (draw.active) syncDrawBar();
+  }
+  function deleteItem(key, record = true) {
+    const it = itemOf(key);
+    if (!it) return;
+    if (!it.saved) { removeDraft(it.id, record); return; }
+    const idx = data.places.indexOf(it.place);
+    data.places.splice(idx, 1);
+    if (record) pushHistory(() => { data.places.splice(Math.min(idx, data.places.length), 0, it.place); persist(); });
+    if (draw.sel === key) select(null);
+    if (current && current.id === it.id) { current = null; renderInfo(); }
+    persist();
+    toast(`'${it.place.name}' 지움 · 되돌리기로 살릴 수 있어요`);
+  }
+
+  // ---------- 선택 (편집)
+  function select(key) {
+    draw.sel = itemOf(key) ? key : null;
+    refreshSelection();
+    const it = itemOf(draw.sel);
+    if (current && current.shape) { current = null; renderInfo(); } // 그리는 중에는 카드 대신 그림 옆 버튼과 도구 막대에 정보 표시
+    if (it) {
+      if (WEIGHTS.some((w) => w.w === it.shape.weight)) draw.wi = WEIGHTS.findIndex((w) => w.w === it.shape.weight);
+      if (COLORS.includes(it.shape.color)) draw.color = it.shape.color;
+    }
+    if (draw.active) syncDrawBar();
+  }
+  function refreshSelection() {
+    selLayer.clearLayers();
+    const it = itemOf(draw.sel);
+    if (!it || !draw.active) { if (!it) draw.sel = null; return; }
+    const b = pxBounds(it), pad = 9;
+    L.rectangle([toLL([b.min.x - pad, b.max.y + pad]), toLL([b.max.x + pad, b.min.y - pad])], {
+      color: '#fff', weight: 1.5, dashArray: '5 5', fill: false, interactive: false, capture: false, className: 'sel-box',
+    }).addTo(selLayer);
+    const ctr = b.getCenter();
+    const isText = it.shape.kind === 'text';
+    // 글자는 손잡이가 글자를 가리지 않게 아래쪽에
+    const handleAt = isText ? L.point(ctr.x, b.max.y + pad + 24) : L.point(ctr.x, Math.min(ctr.y + 34, b.max.y + pad + 24)); // 가운데 라벨을 가리지 않게
+    const mv = L.marker(toLL(handleAt), {
+      draggable: true, keyboard: false, zIndexOffset: 1000, title: '끌어서 옮기기',
+      icon: L.divIcon({ className: 'sel-handle', iconSize: [44, 44], html: `<span>${ic('move')}</span>` }),
+    }).addTo(selLayer);
+    const acts = L.marker(toLL([ctr.x, b.min.y - pad - 6]), {
+      keyboard: false, zIndexOffset: 1000,
+      icon: L.divIcon({
+        className: 'sel-actions-wrap', iconSize: null,
+        html: `<div class="sel-actions">${it.saved
+          ? `<button type="button" data-sa="info" title="이름 · 폴더 · 색 수정" aria-label="이름 · 폴더 · 색 수정">${ic('pencil')}</button>`
+          : `<button type="button" data-sa="save" class="tint" title="저장하기" aria-label="저장하기">${ic('star')}</button>`}${isText ? `<button type="button" data-sa="text" title="글자 고치기" aria-label="글자 고치기">${ic('d-text')}</button>` : ''}<button type="button" data-sa="del" class="danger" title="지우기" aria-label="지우기">${ic('trash')}</button></div>`,
+      }),
+    }).addTo(selLayer);
+    const ael = acts.getElement();
+    L.DomEvent.disableClickPropagation(ael);
+    ael.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sa]');
+      if (!btn) return;
+      const sa = btn.dataset.sa;
+      if (sa === 'del') deleteItem(it.key);
+      else if (sa === 'text') openTextDialog(null, it.key);
+      else if (sa === 'info') editPlace(it.id);
+      else if (sa === 'save') {
+        const [lat, lng] = shapeCenter(it.shape);
+        openSaveDialog({ name: defaultShapeName(it.shape), lat, lng, shape: it.shape, draftId: it.id });
+      }
+    });
+    let start = null, orig = null;
+    mv.on('dragstart', () => { start = cp(mv.getLatLng()); orig = it.shape; acts.remove(); $('#app').classList.add('moving'); });
+    mv.on('drag', () => applyGeometry(it.layer, translateShape(orig, cp(mv.getLatLng()).subtract(start))));
+    mv.on('dragend', () => {
+      $('#app').classList.remove('moving');
+      const d = cp(mv.getLatLng()).subtract(start);
+      if (Math.abs(d.x) + Math.abs(d.y) > 1) updateShape(it.key, translateShape(orig, d));
+      else refreshSelection();
+    });
+  }
+  map.on('zoomend', () => { if (draw.sel) refreshSelection(); });
+
+  // ---------- 그리기 시작 · 끝 · 도구
   function startDraw() {
     draw.active = true;
     draw.lastMsg = '';
+    draw.history = [];
     current = null;
     tempLayer.clearLayers();
     renderInfo();
@@ -1211,41 +1492,57 @@
   }
   function stopDraw() {
     finishCurrent();
+    select(null);
+    endGesture(null, true);
     draw.active = false;
-    $('#app').classList.remove('drawing', 'pen-mode');
+    draw.history = [];
+    $('#app').classList.remove('drawing', 'pen-mode', 'edit-mode', 'erase-mode');
     drawBar.classList.add('hidden');
     $('#btnDraw').classList.remove('active');
     map.doubleClickZoom.enable();
     map.dragging.enable();
     draw.preview.clearLayers();
+    hideEraser();
     if (drafts.size) {
       openDraft([...drafts.keys()].pop()); // 마지막 그림을 바로 저장할 수 있게
-      toast('저장하지 않은 그림은 새로고침하면 사라져요. 그림을 누르면 저장할 수 있어요.');
+      toast('저장하지 않은 그림은 새로고침하면 사라져요. [그리기 → 편집]에서 그림을 눌러 저장할 수 있어요.');
     }
   }
   function setTool(t) {
     if (!HINTS[t]) t = 'line';
-    if (t !== draw.tool) finishCurrent();
+    if (t !== draw.tool) { finishCurrent(); if (t !== 'select') select(null); }
     draw.tool = t;
     localStorage.setItem('satmap.drawTool', t);
-    const pen = t === 'pen';
-    $('#app').classList.toggle('pen-mode', pen);
-    if (pen) map.dragging.disable(); else map.dragging.enable();
+    const noPan = t === 'pen' || t === 'eraser' || t === 'circle';
+    $('#app').classList.toggle('pen-mode', noPan);
+    $('#app').classList.toggle('edit-mode', t === 'select');
+    $('#app').classList.toggle('erase-mode', t === 'eraser');
+    if (noPan) map.dragging.disable(); else map.dragging.enable();
+    if (t !== 'eraser') hideEraser();
+    if (t !== 'select' && current && current.shape) { current = null; renderInfo(); }
     syncDrawBar();
   }
 
   function resetProgress() {
-    draw.pts = []; draw.strokes = []; draw.stroke = null; draw.center = null; draw.livePen = null;
+    draw.pts = []; draw.strokes = []; draw.stroke = null; draw.center = null; draw.livePen = null; draw.cursor = null;
     draw.preview.clearLayers();
   }
   function finishCurrent() {
-    const base = { color: draw.color, weight: WEIGHTS[draw.wi].w };
     let s = null;
     if (draw.tool === 'line' && draw.pts.length >= 2) s = { kind: 'line', points: draw.pts };
     if (draw.tool === 'polygon' && draw.pts.length >= 3) s = { kind: 'polygon', points: draw.pts };
-    if (draw.tool === 'pen' && draw.strokes.length) s = { kind: 'pen', points: draw.strokes };
+    if (draw.tool === 'pen' && draw.strokes.length) {
+      s = { kind: 'pen', points: draw.strokes };
+      // 한 번에 그린 선의 끝이 시작점에 닿으면 면적도 계산
+      const st = draw.strokes[0];
+      if (draw.strokes.length === 1 && st.length >= 8) {
+        const a = cp(st[0]), b = cp(st[st.length - 1]);
+        const span = pxBounds({ shape: { kind: 'pen', points: [st] } });
+        if (a.distanceTo(b) <= 24 && Math.max(span.max.x - span.min.x, span.max.y - span.min.y) > 40) s.closed = true;
+      }
+    }
     resetProgress();
-    if (s) addDraft({ ...base, ...s });
+    if (s) addDraft({ ...curStyle(), ...s });
     if (draw.active) syncDrawBar();
   }
 
@@ -1264,7 +1561,7 @@
     const vtx = (p) => L.circleMarker(p, { radius: 5, color: draw.color, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false, capture: false }).addTo(g);
     if (draw.tool === 'line' || draw.tool === 'polygon') {
       const pts = draw.pts;
-      if (!pts.length) return;
+      if (!pts.length) { if (cur) vtx(cur); return; }
       if (draw.tool === 'polygon') {
         const ring = cur ? [...pts, cur] : pts;
         if (ring.length >= 3) L.polygon(ring, { ...st, fillColor: draw.color, fillOpacity: 0.18 }).addTo(g);
@@ -1274,9 +1571,11 @@
         L.polyline(pts, st).addTo(g);
         if (cur) L.polyline([pts[pts.length - 1], cur], { ...st, dashArray: '6 8', opacity: 0.7 }).addTo(g);
         const all = cur ? [...pts, cur] : pts;
-        if (all.length >= 2) measureMarker(all[all.length - 1], fmtLen(pathLength(all))).addTo(g);
+        const closing = cur && pts.length >= 3 && nearPx(pts[0], cur, 16);
+        if (all.length >= 2) measureMarker(all[all.length - 1], closing ? `닫으면 ${fmtArea(ringArea(pts))}` : fmtLen(pathLength(all))).addTo(g);
       }
       pts.forEach(vtx);
+      if (cur) vtx(cur);
     }
     if (draw.tool === 'circle' && draw.center) {
       vtx(draw.center);
@@ -1287,114 +1586,383 @@
         measureMarker(cur, `반지름 ${fmtLen(r)}`).addTo(g);
       }
     }
+    if (draw.tool === 'text' && cur) vtx(cur);
     if (draw.tool === 'pen') {
       draw.livePen = L.polyline(draw.stroke ? [...draw.strokes, draw.stroke] : draw.strokes, st).addTo(g);
     }
+    if (loupe.on) loupeOverlay();
   }
 
   function nearPx(a, b, px = 14) {
-    return map.latLngToContainerPoint(a).distanceTo(map.latLngToContainerPoint(b)) < px;
+    return cp(a).distanceTo(cp(b)) < px;
   }
 
-  map.on('click', (e) => {
-    if (!draw.active) return;
-    const ll = [e.latlng.lat, e.latlng.lng];
+  /** 점 찍기 (선 · 도형 · 글자) — 클릭이나 길게 누른 뒤 손을 뗄 때 */
+  function drawTap(latlng) {
+    const ll = [latlng.lat, latlng.lng];
     const t = draw.tool;
     if (t === 'line' || t === 'polygon') {
       const p = draw.pts;
-      if (t === 'line' && p.length >= 2 && nearPx(p[p.length - 1], ll)) return finishCurrent();
-      if (t === 'polygon' && p.length >= 3 && (nearPx(p[0], ll) || nearPx(p[p.length - 1], ll))) return finishCurrent();
-      if (p.length && nearPx(p[p.length - 1], ll, 4)) return; // 같은 점 중복
-      p.push(ll);
-    } else if (t === 'circle') {
-      if (!draw.center) draw.center = ll;
-      else {
-        const r = map.distance(draw.center, ll);
-        if (r < 0.5) return;
-        const s = { kind: 'circle', center: draw.center, radius: r, color: draw.color, weight: WEIGHTS[draw.wi].w };
+      if (t === 'line' && p.length >= 3 && nearPx(p[0], ll, 16)) {
+        // 선의 끝이 시작점에 닿음 → 도형으로 (면적 계산)
+        const s = { kind: 'polygon', points: p, ...curStyle() };
         resetProgress();
         addDraft(s);
+        toast('끝이 시작점에 닿아서 도형(면적)으로 계산했어요');
+        return;
       }
+      if (t === 'line' && p.length >= 2 && nearPx(p[p.length - 1], ll)) { finishCurrent(); return; }
+      if (t === 'polygon' && p.length >= 3 && (nearPx(p[0], ll) || nearPx(p[p.length - 1], ll))) { finishCurrent(); return; }
+      if (p.length && nearPx(p[p.length - 1], ll, 4)) return; // 같은 점 중복
+      p.push(ll);
     } else if (t === 'text') {
       openTextDialog(ll);
     }
     draw.cursor = null;
     updatePreview();
     syncDrawBar();
+  }
+
+  map.on('click', (e) => {
+    if (!draw.active) return;
+    if (draw.tool === 'select') {
+      const hit = hitTest(e.containerPoint, coarse() ? 18 : 8);
+      select(hit ? hit.key : null);
+      return;
+    }
+    if (draw.tool === 'line' || draw.tool === 'polygon' || draw.tool === 'text') drawTap(e.latlng);
   });
   map.on('mousemove', (e) => {
-    if (!draw.active || draw.tool === 'pen' || draw.tool === 'text') return;
+    if (!draw.active || g.id !== null || !['line', 'polygon', 'circle'].includes(draw.tool)) return;
     if (!draw.pts.length && !draw.center) return;
     draw.cursor = e.latlng;
     updatePreview();
   });
 
-  // 펜: 포인터로 자유롭게 그리기
+  // 편집 모드: 겹친 그림은 길이·면적 라벨을 눌러 고르기
   const mapEl = map.getContainer();
+  mapEl.addEventListener('click', (e) => {
+    if (!draw.active || draw.tool !== 'select') return;
+    const lab = e.target.closest('.sel-label');
+    const sid = lab && lab.querySelector('[data-sid]')?.dataset.sid;
+    if (!sid) return;
+    e.stopPropagation(); e.preventDefault();
+    select(sid);
+  }, true);
+  mapEl.addEventListener('contextmenu', (e) => { if (draw.active) e.preventDefault(); });
+
+  // ---------- 확대경 (길게 누르기)
+  const loupe = { el: $('#loupe'), map: null, tiles: [], name: null, over: null, on: false };
+  function showLoupe(x, y, ll) {
+    loupe.el.classList.remove('hidden');
+    loupe.on = true;
+    if (!loupe.map) {
+      loupe.map = L.map('loupeMap', {
+        zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false,
+        doubleClickZoom: false, boxZoom: false, keyboard: false, zoomAnimation: false, fadeAnimation: false,
+        markerZoomAnimation: false, inertia: false, maxZoom: 22,
+      });
+      loupe.over = L.layerGroup().addTo(loupe.map);
+    }
+    if (loupe.name !== currentLayer) {
+      loupe.tiles.forEach((l) => l.remove());
+      loupe.tiles = LAYERS[currentLayer].map((l) => L.tileLayer(l._url, { ...l.options, pane: 'tilePane', maxZoom: 22, maxNativeZoom: 19 }).addTo(loupe.map));
+      loupe.name = currentLayer;
+    }
+    loupe.map.invalidateSize();
+    moveLoupe(x, y, ll);
+  }
+  function moveLoupe(x, y, ll) {
+    if (!loupe.on) return;
+    const S = 132, off = coarse() ? 150 : 110;
+    let top = y - off - S / 2;
+    if (top < 8) top = y + 50; // 위쪽이 모자라면 손가락 아래에
+    const left = Math.max(8, Math.min(innerWidth - S - 8, x - S / 2));
+    loupe.el.style.transform = `translate(${left}px, ${top}px)`;
+    loupe.map.setView(ll, Math.min(map.getZoom() + 2, 22), { animate: false });
+    loupeOverlay();
+  }
+  function loupeOverlay() {
+    if (!loupe.over) return;
+    loupe.over.clearLayers();
+    const st = { color: draw.color, weight: 3, interactive: false };
+    if (draw.pts.length) {
+      L.polyline(draw.cursor ? [...draw.pts, [draw.cursor.lat, draw.cursor.lng]] : draw.pts, st).addTo(loupe.over);
+      draw.pts.forEach((p) => L.circleMarker(p, { radius: 4, color: draw.color, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(loupe.over));
+    }
+    if (draw.tool === 'circle' && draw.center && draw.cursor) L.circle(draw.center, { ...st, radius: map.distance(draw.center, draw.cursor), fill: false }).addTo(loupe.over);
+  }
+  function hideLoupe() { loupe.on = false; loupe.el.classList.add('hidden'); }
+
+  // ---------- 지우개
+  const eraserEl = document.createElement('div');
+  eraserEl.className = 'eraser-cursor hidden';
+  mapEl.appendChild(eraserEl);
+  function moveEraser(p) {
+    const r = ERASER_R[draw.wi];
+    eraserEl.classList.remove('hidden');
+    eraserEl.style.width = eraserEl.style.height = r * 2 + 'px';
+    eraserEl.style.transform = `translate(${p.x - r}px, ${p.y - r}px)`;
+  }
+  function hideEraser() { eraserEl.classList.add('hidden'); }
+  const er = { last: null, orig: new Map() };
+  function erMark(it) {
+    if (!er.orig.has(it.key)) er.orig.set(it.key, { saved: it.saved, id: it.id, shape: it.shape, place: it.place, idx: it.saved ? data.places.indexOf(it.place) : -1 });
+  }
+  /** 펜: 지우개가 지나간 부분만 잘라냄 */
+  function erasePen(s, a, b, r) {
+    const minx = Math.min(a.x, b.x) - r, maxx = Math.max(a.x, b.x) + r, miny = Math.min(a.y, b.y) - r, maxy = Math.max(a.y, b.y) + r;
+    let changed = false;
+    const out = [];
+    s.points.forEach((st) => {
+      const px = st.map(cp);
+      const bx = L.bounds(px);
+      if (bx.max.x < minx || bx.min.x > maxx || bx.max.y < miny || bx.min.y > maxy) { out.push(st); return; }
+      // 점 사이가 넓으면 촘촘하게 나눠서 정확히 자르기
+      const dense = [];
+      px.forEach((q, i) => {
+        if (i) {
+          const prev = px[i - 1], len = prev.distanceTo(q), n = Math.floor(len / 3);
+          for (let k = 1; k < n; k++) dense.push(L.point(prev.x + (q.x - prev.x) * k / n, prev.y + (q.y - prev.y) * k / n));
+        }
+        dense.push(q);
+      });
+      let run = [];
+      let cut = false;
+      dense.forEach((q) => {
+        if (distSeg(q, a, b) <= r) { cut = true; if (run.length >= 2) out.push(run.map(toLL)); run = []; }
+        else run.push(q);
+      });
+      if (!cut) { out.push(st); return; }
+      changed = true;
+      if (run.length >= 2) out.push(run.map(toLL));
+    });
+    return changed ? { ...s, points: out, closed: false } : s;
+  }
+  function eraseAt(a, b) {
+    const r = ERASER_R[draw.wi];
+    const n = Math.max(1, Math.ceil(a.distanceTo(b) / (r / 2)));
+    allItems().forEach((it) => {
+      const s = it.shape;
+      if (s.kind === 'pen') {
+        const ns = erasePen(s, a, b, r);
+        if (ns === s) return;
+        erMark(it);
+        if (!ns.points.length) { erRemove(it); return; }
+        if (it.saved) it.place.shape = ns; else drafts.get(it.id).shape = ns;
+        if (s.closed) { // 닫힌 펜(면)이 잘리면 선으로 바꿔 그림
+          it.layer.remove();
+          const nl = shapeLayer(ns).addTo(it.saved ? savedLayer : draftLayer);
+          if (it.saved) savedMarkers.set(it.id, nl); else drafts.get(it.id).layer = nl;
+        } else it.layer.setLatLngs(ns.points);
+        return;
+      }
+      for (let k = 0; k <= n; k++) {
+        const p = L.point(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n);
+        if (hitDist(it, p) <= r) { erMark(it); erRemove(it); return; }
+      }
+    });
+  }
+  function erRemove(it) {
+    it.layer.remove();
+    if (it.saved) { data.places.splice(data.places.indexOf(it.place), 1); savedMarkers.delete(it.id); } else drafts.delete(it.id);
+    if (draw.sel === it.key) select(null);
+    if (current && (current.draftId === it.id || current.id === it.id)) { current = null; renderInfo(); }
+  }
+  function erEnd() {
+    if (!er.orig.size) return;
+    const orig = [...er.orig.values()];
+    er.orig = new Map();
+    let saved = false;
+    orig.forEach((o) => {
+      if (o.saved) {
+        saved = true;
+        if (data.places.includes(o.place)) { const [lat, lng] = shapeCenter(o.place.shape); o.place.lat = lat; o.place.lng = lng; }
+      } else {
+        const d = drafts.get(o.id);
+        if (d) { d.layer.remove(); d.layer = draftLayerOf(o.id, d.shape).addTo(draftLayer); }
+      }
+    });
+    if (saved) persist();
+    const gone = orig.filter((o) => (o.saved ? !data.places.includes(o.place) : !drafts.has(o.id))).length;
+    pushHistory(() => {
+      orig.forEach((o) => {
+        if (o.saved) {
+          o.place.shape = o.shape;
+          [o.place.lat, o.place.lng] = shapeCenter(o.shape);
+          if (!data.places.includes(o.place)) data.places.splice(Math.min(o.idx, data.places.length), 0, o.place);
+        } else {
+          if (drafts.has(o.id)) removeDraft(o.id, false);
+          addDraft(o.shape, { id: o.id, record: false, quiet: true });
+        }
+      });
+      if (orig.some((o) => o.saved)) persist();
+    });
+    if (gone) toast(`그림 ${gone}개를 지웠어요 · ↶ 되돌리기로 살릴 수 있어요`);
+  }
+
+  // ---------- 포인터 동작: 펜 · 지우개 · 원(끌어서) · 길게 누르기(확대경)
+  const g = { id: null, kind: null, x0: 0, y0: 0, cx: 0, cy: 0, moved: false, lp: false, timer: 0, newCenter: false };
   mapEl.addEventListener('pointerdown', (e) => {
-    if (!draw.active || draw.tool !== 'pen' || !e.isPrimary || e.button > 0) return;
-    if (e.target.closest('.leaflet-marker-icon, .leaflet-control')) return;
-    e.preventDefault();
-    try { mapEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-    const ll = map.mouseEventToLatLng(e);
-    draw.stroke = [[ll.lat, ll.lng]];
-    draw.lastPt = map.mouseEventToContainerPoint(e);
-    updatePreview();
+    if (!draw.active) return;
+    if (!e.isPrimary) { endGesture(null, true); return; } // 두 손가락 → 취소 (확대/축소)
+    if (e.button > 0 || e.target.closest('.leaflet-marker-icon, .leaflet-control, .sel-label')) return;
+    const t = draw.tool;
+    const pt = map.mouseEventToContainerPoint(e);
+    const ll = map.containerPointToLatLng(pt);
+    Object.assign(g, { id: e.pointerId, kind: null, x0: e.clientX, y0: e.clientY, cx: e.clientX, cy: e.clientY, moved: false, lp: false });
+    clearTimeout(g.timer);
+    if (t === 'pen' || t === 'eraser' || t === 'circle') {
+      e.preventDefault();
+      try { mapEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    }
+    if (t === 'pen') {
+      g.kind = 'pen';
+      draw.stroke = [[ll.lat, ll.lng]];
+      draw.lastPt = pt;
+      updatePreview();
+    } else if (t === 'eraser') {
+      g.kind = 'eraser';
+      er.last = pt;
+      moveEraser(pt);
+      eraseAt(pt, pt);
+    } else if (t === 'circle') {
+      g.kind = 'circle';
+      g.newCenter = !draw.center;
+      if (g.newCenter) draw.center = [ll.lat, ll.lng];
+      draw.cursor = g.newCenter ? null : ll;
+      updatePreview();
+      if (g.newCenter) g.timer = setTimeout(() => { if (!g.moved && g.id !== null) { g.lp = true; showLoupe(g.cx, g.cy, L.latLng(draw.center)); } }, LP_MS);
+    } else if (t === 'line' || t === 'polygon' || t === 'text') {
+      g.kind = 'point';
+      g.timer = setTimeout(() => {
+        if (g.moved || g.id === null) return;
+        g.lp = true;
+        map.dragging.disable();
+        const cll = map.mouseEventToLatLng({ clientX: g.cx, clientY: g.cy });
+        draw.cursor = cll;
+        updatePreview();
+        showLoupe(g.cx, g.cy, cll);
+        if (navigator.vibrate) navigator.vibrate(10);
+      }, LP_MS);
+    }
   });
   mapEl.addEventListener('pointermove', (e) => {
-    if (!draw.stroke || !e.isPrimary) return;
-    const cp = map.mouseEventToContainerPoint(e);
-    if (cp.distanceTo(draw.lastPt) < 2.5) return;
-    draw.lastPt = cp;
-    const ll = map.containerPointToLatLng(cp);
-    draw.stroke.push([ll.lat, ll.lng]);
-    if (draw.livePen) draw.livePen.setLatLngs([...draw.strokes, draw.stroke]);
+    if (!draw.active) return;
+    if (draw.tool === 'eraser' && e.pointerType === 'mouse') moveEraser(map.mouseEventToContainerPoint(e));
+    if (e.pointerId !== g.id || !g.kind) return;
+    g.cx = e.clientX; g.cy = e.clientY;
+    if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > 8) g.moved = true;
+    const pt = map.mouseEventToContainerPoint(e);
+    const ll = map.containerPointToLatLng(pt);
+    if (g.kind === 'pen') {
+      if (pt.distanceTo(draw.lastPt) < 2.5) return;
+      draw.lastPt = pt;
+      draw.stroke.push([ll.lat, ll.lng]);
+      if (draw.livePen) draw.livePen.setLatLngs([...draw.strokes, draw.stroke]);
+    } else if (g.kind === 'eraser') {
+      moveEraser(pt);
+      eraseAt(er.last, pt);
+      er.last = pt;
+    } else if (g.kind === 'circle') {
+      if (g.lp) { draw.center = [ll.lat, ll.lng]; moveLoupe(e.clientX, e.clientY, ll); } // 확대경으로 가운데 맞추기
+      else { if (g.moved) clearTimeout(g.timer); draw.cursor = ll; }
+      updatePreview();
+    } else if (g.kind === 'point') {
+      if (g.lp) { draw.cursor = ll; updatePreview(); moveLoupe(e.clientX, e.clientY, ll); }
+      else if (g.moved) { clearTimeout(g.timer); g.kind = null; } // 지도 끌기
+    }
   });
-  const endStroke = (e) => {
-    if (!draw.stroke || (e && !e.isPrimary)) return;
+  function endGesture(e, cancel = false) {
+    if (e && e.pointerId !== g.id) return;
+    clearTimeout(g.timer);
+    const k = g.kind, lp = g.lp, moved = g.moved;
+    g.id = null; g.kind = null; g.lp = false;
+    const pt = e ? map.mouseEventToContainerPoint(e) : null;
+    if (k === 'pen') {
+      if (cancel) { draw.stroke = null; updatePreview(); } else endStroke();
+    }
+    if (k === 'eraser') { er.last = null; erEnd(); if (e && e.pointerType !== 'mouse') hideEraser(); }
+    if (k === 'circle') {
+      hideLoupe();
+      blockClicks(300);
+      if (cancel || !pt) { if (g.newCenter) draw.center = null; }
+      else if (!lp && draw.center && (moved || !g.newCenter)) {
+        const r = map.distance(draw.center, map.containerPointToLatLng(pt));
+        if (r > 0.5 && cp(draw.center).distanceTo(pt) > 6) {
+          const s = { kind: 'circle', center: draw.center, radius: r, ...curStyle() };
+          resetProgress();
+          addDraft(s);
+        }
+      }
+      draw.cursor = null;
+      updatePreview();
+      syncDrawBar();
+    }
+    if (k === 'point' && lp) {
+      hideLoupe();
+      map.dragging.enable();
+      blockClicks(300);
+      draw.cursor = null;
+      if (!cancel && pt) drawTap(map.containerPointToLatLng(pt)); else updatePreview();
+    }
+  }
+  mapEl.addEventListener('pointerup', (e) => endGesture(e));
+  mapEl.addEventListener('pointercancel', (e) => endGesture(e, true));
+  function endStroke() {
+    if (!draw.stroke) return;
     if (draw.stroke.length >= 2) draw.strokes.push(draw.stroke);
     else if (draw.stroke.length === 1) draw.strokes.push([draw.stroke[0], draw.stroke[0]]); // 점 찍기
     draw.stroke = null;
     updatePreview();
     syncDrawBar();
-  };
-  mapEl.addEventListener('pointerup', endStroke);
-  mapEl.addEventListener('pointercancel', endStroke);
+  }
 
-  // 글자 입력
+  // ---------- 글자 입력 · 고치기
   const tdlg = $('#textDialog');
   let textAt = null;
-  function openTextDialog(ll) {
-    textAt = ll;
-    $('#textInput').value = '';
+  let textKey = null;
+  function openTextDialog(ll, key = null) {
+    textAt = ll; textKey = key;
+    const it = itemOf(key);
+    $('#textTitle').textContent = it ? '글자 고치기' : '글자 넣기';
+    $('#textInput').value = it ? it.shape.text : '';
     tdlg.showModal();
     $('#textInput').focus();
+    $('#textInput').select();
   }
   $('#textCancel').addEventListener('click', () => tdlg.close());
   $('#textForm').addEventListener('submit', (e) => {
     const t = $('#textInput').value.trim();
     if (!t) { e.preventDefault(); return; }
-    if (textAt) addDraft({ kind: 'text', center: textAt, text: t.slice(0, 60), color: draw.color, weight: WEIGHTS[draw.wi].w, size: WEIGHTS[draw.wi].t });
-    textAt = null;
+    const it = itemOf(textKey);
+    if (it) updateShape(it.key, { ...it.shape, text: t.slice(0, 60) });
+    else if (textAt) addDraft({ kind: 'text', center: textAt, text: t.slice(0, 60), ...curStyle(), size: WEIGHTS[draw.wi].t });
+    textAt = null; textKey = null;
   });
 
-  // 저장 전 그림
-  function addDraft(shape) {
-    const s = cleanShape(shape);
-    if (!s) return;
-    const id = uid();
+  // ---------- 저장 전 그림
+  const labelText = (s) => shapeStats(s)[0][1].replace(/ \(.*\)$/, '');
+  function draftLayerOf(id, s) {
     const layer = shapeLayer(s);
-    layer.on('click', (e) => { L.DomEvent.stopPropagation(e); if (!draw.active) openDraft(id); });
-    if (s.kind !== 'text' && s.kind !== 'pen') {
-      layer.bindTooltip(esc(shapeStats(s)[0][1].replace(/ \(.*\)$/, '')), { permanent: true, direction: 'center', className: 'measure-label' });
+    if (s.kind !== 'text' && (s.kind !== 'pen' || s.closed)) {
+      layer.bindTooltip(`<span data-sid="d:${id}">${esc(labelText(s))}</span>`, { permanent: true, direction: 'center', className: 'measure-label sel-label' });
     }
-    layer.addTo(draftLayer);
-    drafts.set(id, { shape: s, layer });
+    return layer;
+  }
+  function addDraft(shape, opt = {}) {
+    const s = cleanShape(shape);
+    if (!s) return null;
+    const id = opt.id || uid();
+    drafts.set(id, { shape: s, layer: draftLayerOf(id, s).addTo(draftLayer) });
+    if (opt.record !== false) pushHistory(() => removeDraft(id, false));
+    if (opt.quiet) return id;
     if (draw.active) {
       // 그리는 동안은 카드를 띄우지 않고 도구 막대에 결과만 표시
       draw.lastMsg = `방금 그린 ${SHAPE_LABEL[s.kind]}${s.kind === 'text' ? '' : ': ' + shapeStats(s).map(([k, v]) => `${k} ${v}`).join(', ')}`;
       syncDrawBar();
     } else openDraft(id);
+    return id;
   }
   function openDraft(id) {
     const d = drafts.get(id);
@@ -1410,11 +1978,13 @@
       renderInfo();
     });
   }
-  function removeDraft(id) {
+  function removeDraft(id, record = true) {
     const d = drafts.get(id);
     if (!d) return;
     d.layer.remove();
     drafts.delete(id);
+    if (record) pushHistory(() => addDraft(d.shape, { id, record: false, quiet: true }));
+    if (draw.sel === 'd:' + id) select(null);
     if (current && current.draftId === id) { current = null; renderInfo(); }
     if (draw.active) syncDrawBar();
   }
@@ -1423,7 +1993,7 @@
     if (draw.tool === 'pen' && draw.strokes.length) draw.strokes.pop();
     else if (draw.pts.length) draw.pts.pop();
     else if (draw.center) draw.center = null;
-    else if (drafts.size) { removeDraft([...drafts.keys()].pop()); return; }
+    else if (draw.history.length) { draw.history.pop()(); }
     draw.cursor = null;
     updatePreview();
     syncDrawBar();
@@ -1438,15 +2008,76 @@
     const c = e.target.closest('[data-color]');
     const w = e.target.closest('[data-wi]');
     if (t) setTool(t.dataset.tool);
-    if (c) { draw.color = c.dataset.color; localStorage.setItem('satmap.drawColor', draw.color); updatePreview(); syncDrawBar(); }
-    if (w) { draw.wi = +w.dataset.wi; localStorage.setItem('satmap.drawWeight', draw.wi); updatePreview(); syncDrawBar(); }
+    if (c) { draw.color = c.dataset.color; localStorage.setItem('satmap.drawColor', draw.color); }
+    if (w) { draw.wi = +w.dataset.wi; localStorage.setItem('satmap.drawWeight', draw.wi); }
+    // 편집 중이면 선택한 그림의 색 · 굵기를 바꿈
+    const it = itemOf(draw.sel);
+    if ((c || w) && draw.tool === 'select' && it) {
+      const ns = { ...it.shape, color: draw.color, weight: WEIGHTS[draw.wi].w };
+      if (ns.kind === 'text') ns.size = WEIGHTS[draw.wi].t;
+      updateShape(it.key, ns);
+    }
+    if (c || w) { updatePreview(); syncDrawBar(); }
   });
   document.addEventListener('keydown', (e) => {
     if (!draw.active || e.target.closest('input, textarea, select, dialog')) return;
-    if (e.key === 'Escape') { if (inProgress()) { resetProgress(); syncDrawBar(); } else stopDraw(); }
+    if (e.key === 'Escape') { if (inProgress()) { resetProgress(); syncDrawBar(); } else if (draw.sel) select(null); else stopDraw(); }
     if (e.key === 'Enter') finishCurrent();
+    if ((e.key === 'Delete' || e.key === 'Backspace') && draw.sel) { e.preventDefault(); deleteItem(draw.sel); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoDraw(); }
   });
+
+  // ---------------------------------------------------------------- 한 손가락 확대/축소 (두 번 탭 + 끌기)
+  // 두 번째 탭을 누른 채 아래로 끌면 확대, 위로 끌면 축소. 끌지 않고 떼면 한 단계 확대.
+  (() => {
+    let up = { t: 0, x: 0, y: 0 };
+    let down = { t: 0, x: 0, y: 0 };
+    let z = null;
+    const pinAtFirstTap = { t: 0 };
+    map.on('click', () => { pinAtFirstTap.t = Date.now(); });
+    mapEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      if (!e.isPrimary) { if (z) finish(true); return; }
+      down = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      if (draw.active && draw.tool !== 'select') return;
+      if (e.target.closest('.sel-handle, .sel-actions-wrap') || (draw.active && e.target.closest('.sel-label'))) return;
+      if (e.timeStamp - up.t < 320 && Math.hypot(e.clientX - up.x, e.clientY - up.y) < 40) {
+        e.stopPropagation(); // Leaflet이 지도를 끌지 않게
+        z = { id: e.pointerId, y0: e.clientY, z0: map.getZoom(), pt: map.mouseEventToContainerPoint(e), moved: false };
+        try { mapEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        // 첫 번째 탭으로 찍힌 핀은 치움 (두 번 탭은 확대 동작)
+        if (!draw.active && Date.now() - pinAtFirstTap.t < 600 && current && current.type === 'temp' && !current.shape) closeCard();
+      }
+    }, true);
+    mapEl.addEventListener('pointermove', (e) => {
+      if (!z || e.pointerId !== z.id) return;
+      e.stopPropagation();
+      const dy = e.clientY - z.y0;
+      if (Math.abs(dy) > 6) z.moved = true;
+      if (!z.moved) return;
+      const nz = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), z.z0 + dy / 110));
+      map.options.zoomSnap = 0;
+      map.setZoomAround(z.pt, nz, { animate: false });
+    }, true);
+    function finish(cancel) {
+      const zz = z;
+      z = null;
+      map.options.zoomSnap = 1;
+      blockClicks(400);
+      if (!zz || cancel) return;
+      if (!zz.moved) map.setZoomAround(zz.pt, Math.min(map.getMaxZoom(), Math.round(zz.z0) + 1));
+    }
+    mapEl.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch' || !e.isPrimary) return;
+      if (z && e.pointerId === z.id) { e.stopPropagation(); finish(false); up = { t: 0, x: 0, y: 0 }; return; }
+      // 짧게 두드린 것만 '첫 번째 탭'으로 기억
+      if (e.timeStamp - down.t < 250 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12) up = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      else up = { t: 0, x: 0, y: 0 };
+    }, true);
+    mapEl.addEventListener('pointercancel', () => { if (z) finish(true); }, true);
+    // Leaflet의 두 번 탭 확대와 겹치지 않게
+    mapEl.addEventListener('dblclick', (e) => { if (Date.now() < clickBlockUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+  })();
 
   // ---------------------------------------------------------------- 스크린샷 (지도만)
   const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", Pretendard, "Noto Sans KR", system-ui, sans-serif';
@@ -1534,7 +2165,9 @@
     ctx.restore();
   }
 
-  async function captureMap() {
+  /** opts.markup: 그림 포함 여부, opts.crop: {x, y, w, h} 지도 안의 영역(px) */
+  async function captureMap(opts = {}) {
+    const markup = opts.markup !== false;
     const el = map.getContainer();
     await waitTiles();
     const rect = el.getBoundingClientRect();
@@ -1565,6 +2198,7 @@
     const marks = [];
     map.eachLayer((l) => {
       if (!l.options || l.options.capture === false) return;
+      if (!markup && l.options.shape) return;
       if (l instanceof L.Path) paths.push(l);
       else if (l instanceof L.Marker && l.options.capture) marks.push(l);
     });
@@ -1585,16 +2219,35 @@
     });
 
     // 4) 이름표·측정값 라벨
-    el.querySelectorAll('.leaflet-tooltip').forEach((t) => drawLabelEl(ctx, t, rect.left, rect.top));
+    el.querySelectorAll('.leaflet-tooltip').forEach((t) => { if (markup || !t.classList.contains('sel-label')) drawLabelEl(ctx, t, rect.left, rect.top); });
 
+    // 영역 지정이면 잘라내기
+    const out = { canvas: cv, ctx, W, H };
+    let cropCenter = null;
+    if (opts.crop) {
+      const cr = opts.crop;
+      const cx = Math.max(0, Math.round(cr.x)), cy = Math.max(0, Math.round(cr.y));
+      const cw = Math.min(W - cx, Math.round(cr.w)), ch = Math.min(H - cy, Math.round(cr.h));
+      const c2 = document.createElement('canvas');
+      c2.width = cw * dpr; c2.height = ch * dpr;
+      const x2 = c2.getContext('2d');
+      x2.drawImage(cv, cx * dpr, cy * dpr, cw * dpr, ch * dpr, 0, 0, cw * dpr, ch * dpr);
+      x2.scale(dpr, dpr);
+      Object.assign(out, { canvas: c2, ctx: x2, W: cw, H: ch });
+      cropCenter = map.containerPointToLatLng([cx + cw / 2, cy + ch / 2]);
+    }
+    return finishShot(out, cropCenter || map.getCenter());
+  }
+
+  async function finishShot({ canvas: cv, ctx, W, H }, c) {
     // 5) 아래쪽 정보: 주소 · 날짜 · 출처
-    const c = map.getCenter();
     const addr = await Promise.race([reverseGeocode(c.lat, c.lng), new Promise((r) => setTimeout(() => r(null), 1500))]);
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const dateStr = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const line1 = addr ? (addr.road || addr.jibun) : fmtCoord(c.lat, c.lng);
-    const line2 = `${dateStr} · 중심 ${fmtCoord(c.lat, c.lng)}`;
+    const narrow = W < 560;
+    const line2 = narrow ? dateStr : `${dateStr} · 중심 ${fmtCoord(c.lat, c.lng)}`;
     const attr = currentLayer === 'osm' ? '© OpenStreetMap contributors' : 'Imagery © Esri, Maxar, Earthstar Geographics';
     const g = ctx.createLinearGradient(0, H - 78, 0, H);
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.62)');
@@ -1603,7 +2256,11 @@
     ctx.font = `700 15px ${FONT}`; ctx.fillText(line1, 16, H - 34, W - 32);
     ctx.font = `500 12px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillText(line2, 16, H - 15, W * 0.6);
     ctx.textAlign = 'right'; ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.75)';
-    ctx.fillText(attr, W - 14, H - 15, W * 0.38);
+    if (narrow) { // 좁은 이미지는 출처를 위쪽 오른편에
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 3;
+      ctx.textBaseline = 'top'; ctx.fillText(attr, W - 8, 6, W - 16);
+      ctx.restore();
+    } else ctx.fillText(attr, W - 14, H - 15, W * 0.38);
 
     return new Promise((resolve, reject) => {
       try { cv.toBlob((b) => (b ? resolve({ blob: b, name: `satellite-map-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png` }) : reject(new Error('blob'))), 'image/png'); } catch (err) { reject(err); }
@@ -1613,12 +2270,77 @@
   const shotDlg = $('#shotDialog');
   let shotUrl = null;
   let shotFile = null;
-  $('#btnShot').addEventListener('click', async () => {
+  // 촬영 메뉴: 화면 전체 / 영역 지정, 그림 포함 여부
+  const shotMenu = $('#shotMenu');
+  const shot = { mode: localStorage.getItem('satmap.shotMode') === 'area' ? 'area' : 'full' };
+  $('#shotMarkup').checked = localStorage.getItem('satmap.shotMarkup') !== '0';
+  function syncShotMenu() {
+    $$('#shotMenu [data-mode]').forEach((b) => { b.classList.toggle('active', b.dataset.mode === shot.mode); b.setAttribute('aria-checked', String(b.dataset.mode === shot.mode)); });
+    $('#shotModeHint').textContent = shot.mode === 'area' ? '[촬영]을 누른 뒤 지도에서 저장할 영역을 끌어서 골라요.' : '지금 보이는 지도 전체를 이미지로 저장해요.';
+  }
+  $('#btnShot').addEventListener('click', () => {
+    if ($('#btnShot').classList.contains('loading')) return;
+    syncShotMenu();
+    shotMenu.showModal();
+  });
+  $$('#shotMenu [data-mode]').forEach((b) => b.addEventListener('click', () => {
+    shot.mode = b.dataset.mode;
+    localStorage.setItem('satmap.shotMode', shot.mode);
+    syncShotMenu();
+  }));
+  $('#shotMarkup').addEventListener('change', (e) => localStorage.setItem('satmap.shotMarkup', e.target.checked ? '1' : '0'));
+  $('#shotMenuCancel').addEventListener('click', () => shotMenu.close());
+  $('#shotMenuForm').addEventListener('submit', () => {
+    const markup = $('#shotMarkup').checked;
+    setTimeout(() => (shot.mode === 'area' ? startCrop(markup) : takeShot({ markup })), 60);
+  });
+
+  // 영역 지정: 끌어서 사각형 고르기
+  const crop = { el: $('#cropLayer'), box: null, start: null, rect: null, markup: true };
+  crop.box = crop.el.querySelector('.crop-box');
+  function startCrop(markup) {
+    crop.markup = markup; crop.rect = null;
+    crop.box.classList.add('hidden');
+    crop.el.classList.remove('hidden', 'has-box');
+    crop.el.querySelector('[data-crop="ok"]').disabled = true;
+    crop.el.querySelector('.crop-hint').textContent = '촬영할 영역을 끌어서 선택하세요';
+  }
+  function endCrop() { crop.el.classList.add('hidden'); crop.start = null; }
+  function drawCropBox(a, b) {
+    const m = map.getContainer().getBoundingClientRect();
+    const x1 = Math.max(m.left, Math.min(a.x, b.x)), y1 = Math.max(m.top, Math.min(a.y, b.y));
+    const x2 = Math.min(m.right, Math.max(a.x, b.x)), y2 = Math.min(m.bottom, Math.max(a.y, b.y));
+    Object.assign(crop.box.style, { left: x1 + 'px', top: y1 + 'px', width: Math.max(0, x2 - x1) + 'px', height: Math.max(0, y2 - y1) + 'px' });
+    crop.rect = { x: x1 - m.left, y: y1 - m.top, w: x2 - x1, h: y2 - y1 };
+    const ok = crop.rect.w >= 40 && crop.rect.h >= 40;
+    crop.el.querySelector('[data-crop="ok"]').disabled = !ok;
+    crop.el.querySelector('.crop-hint').textContent = ok ? `${Math.round(crop.rect.w)} × ${Math.round(crop.rect.h)} · 다시 끌면 새로 골라요` : '조금 더 크게 골라 주세요';
+  }
+  crop.el.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.crop-bar') || !e.isPrimary) return;
+    e.preventDefault();
+    crop.el.setPointerCapture(e.pointerId);
+    crop.start = { x: e.clientX, y: e.clientY };
+    crop.box.classList.remove('hidden');
+    crop.el.classList.add('has-box');
+    drawCropBox(crop.start, crop.start);
+  });
+  crop.el.addEventListener('pointermove', (e) => { if (crop.start) drawCropBox(crop.start, { x: e.clientX, y: e.clientY }); });
+  crop.el.addEventListener('pointerup', () => { crop.start = null; });
+  crop.el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-crop]');
+    if (!b) return;
+    if (b.dataset.crop === 'cancel') endCrop();
+    if (b.dataset.crop === 'ok' && crop.rect) { const r = crop.rect; endCrop(); takeShot({ markup: crop.markup, crop: r }); }
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !crop.el.classList.contains('hidden')) endCrop(); });
+
+  async function takeShot(opts) {
     const btn = $('#btnShot');
     if (btn.classList.contains('loading')) return;
     btn.classList.add('loading');
     try {
-      const { blob, name } = await captureMap();
+      const { blob, name } = await captureMap(opts);
       if (shotUrl) URL.revokeObjectURL(shotUrl);
       shotUrl = URL.createObjectURL(blob);
       shotFile = new File([blob], name, { type: 'image/png' });
@@ -1634,7 +2356,7 @@
     } finally {
       btn.classList.remove('loading');
     }
-  });
+  }
   $('#shotClose').addEventListener('click', () => shotDlg.close());
   $('#shotShare').addEventListener('click', () => {
     navigator.share({ files: [shotFile], title: '위성지도' }).catch(() => {});
@@ -1648,5 +2370,8 @@
   else setTimeout(() => openGuide(0), 400);
 
   // 테스트/디버깅용
-  window.__satmap = { get data() { return data; }, map, toast, applyKey };
+  window.__satmap = {
+    get data() { return data; }, map, toast, applyKey,
+    debug: { drafts: () => [...drafts.values()].map((d) => d.shape), sel: () => draw.sel, hist: () => draw.history.length, pts: () => draw.pts.length },
+  };
 })();

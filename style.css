@@ -544,22 +544,22 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
   }
   .top-right { transition: opacity .25s; }
   #app.sidebar-open .top-right { opacity: 0; pointer-events: none; }
-  /* 아래 카드: 작게(이름·주소) ↔ 크게(전체) */
-  .info-card { touch-action: none; user-select: none; -webkit-user-select: none; padding-top: 22px; transition: translate .35s var(--ease-spring); }
+  /* 아래 카드: 작게(이름·주소) ↔ 크게(전체). 높이가 손가락을 따라 바뀜 (--p: 0 → 1) */
+  .info-card {
+    --p: 0; touch-action: none; user-select: none; -webkit-user-select: none; padding-top: 22px; overflow: hidden;
+    transition: height .42s var(--ease-spring), translate .35s var(--ease-spring), opacity .25s;
+  }
   .info-card.dragging { transition: none; }
+  .info-card.scrolly .rows { max-height: 40dvh; overflow-y: auto; touch-action: pan-y; }
   .info-card .grabber {
     display: block; position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 3;
-    width: 80px; height: 20px; padding: 0; cursor: grab;
+    width: 96px; height: 22px; padding: 0; cursor: grab;
   }
   .info-card .grabber::before { content: ""; display: block; width: 36px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: var(--label-3); }
   .info-card .close { top: 14px; }
-  .info-card .peek { display: block; }
-  .info-card:not(.expanded) { padding-bottom: 14px; cursor: pointer; }
-  .info-card:not(.expanded) h3 { font-size: 18px; }
-  .info-card:not(.expanded) :is(.subtitle, .rows, .memo, .btns) { display: none; }
-  .info-card.expanded .peek { display: none; }
-  .info-card.expanded :is(.subtitle, .rows, .memo, .btns) { animation: peek-in .35s var(--ease-spring) both; }
-  @keyframes peek-in { from { opacity: 0; transform: translateY(8px); } }
+  .info-card .peek { display: block; position: absolute; left: 20px; right: 56px; margin: 2px 0 0; opacity: calc(1 - var(--p) * 2.5); pointer-events: none; }
+  .info-card :is(.subtitle, .rows, .memo, .btns) { opacity: calc(var(--p) * 1.4 - .2); }
+  .info-card:not(.expanded) { cursor: pointer; }
   #app.sidebar-open .top-right > * { pointer-events: none; }
   /* 지도 컨트롤은 검색바 아래로 */
   .top-right { gap: 6px; top: calc(var(--gap) + env(safe-area-inset-top) + 64px); }
@@ -630,10 +630,77 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
 .map-text-wrap { background: none; border: none; }
 .map-text {
   transform: translate(-50%, -50%); display: inline-block; white-space: nowrap; font-weight: 800; letter-spacing: -0.01em; line-height: 1.1;
-  text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 0 4px rgba(0, 0, 0, .7), 0 1px 3px rgba(0, 0, 0, .7); cursor: pointer;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 0 4px rgba(0, 0, 0, .7), 0 1px 3px rgba(0, 0, 0, .7);
 }
 .item .lead.shape { color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
 .info-card h3 .shape-ic .ic { color: inherit; width: 22px; height: 22px; }
+
+/* 그리기: 편집 · 지우개 */
+.db-tools .db-sep { flex: none; width: 1px; margin: 10px 2px; background: var(--separator); }
+.draw-bar[data-mode="eraser"] .db-colors { visibility: hidden; }
+.draw-bar[data-mode="select"] .db-done { display: none; }
+#app.drawing.edit-mode .leaflet-container { cursor: default; }
+#app.drawing.erase-mode .leaflet-container { cursor: none; }
+#app.drawing.edit-mode .leaflet-tooltip.sel-label { pointer-events: auto !important; cursor: pointer; }
+#app.drawing.edit-mode .leaflet-tooltip.sel-label:hover { outline: 2px solid #fff; outline-offset: 1px; }
+#app.drawing .leaflet-marker-pane > .sel-handle, #app.drawing .leaflet-marker-pane > .sel-actions-wrap { pointer-events: auto !important; }
+.sel-handle { display: grid; place-items: center; cursor: move; }
+.sel-handle span {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--tint); color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 4px 12px rgba(0, 0, 0, .4);
+}
+.sel-handle .ic { width: 24px; height: 24px; stroke-width: 2.2; }
+#app.moving .sel-handle span { transform: scale(1.12); }
+.sel-actions-wrap { background: none; border: none; }
+.sel-actions {
+  transform: translate(-50%, -100%); display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, .95); box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+}
+.sel-actions button { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #1c1c1e; }
+.sel-actions button:hover { background: rgba(0, 0, 0, .07); }
+.sel-actions button.danger { color: #ff3b30; }
+.sel-actions .ic { width: 20px; height: 20px; stroke-width: 2.1; }
+.eraser-cursor {
+  position: absolute; left: 0; top: 0; z-index: 650; pointer-events: none; border-radius: 50%;
+  border: 2px solid #fff; background: rgba(255, 255, 255, .22); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .3);
+}
+/* 확대경 */
+.loupe {
+  position: fixed; left: 0; top: 0; z-index: 2500; width: 132px; height: 132px; border-radius: 50%; overflow: hidden; pointer-events: none;
+  box-shadow: 0 0 0 3px #fff, 0 10px 30px rgba(0, 0, 0, .45); background: #222;
+}
+.loupe #loupeMap { width: 100%; height: 100%; background: #222; }
+.loupe-cross { position: absolute; inset: 0; z-index: 800; }
+.loupe-cross::before, .loupe-cross::after { content: ""; position: absolute; left: 50%; top: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.loupe-cross::before { width: 22px; height: 2px; transform: translate(-50%, -50%); }
+.loupe-cross::after { width: 2px; height: 22px; transform: translate(-50%, -50%); }
+
+/* 스크린샷: 범위 고르기 */
+dialog.shot-menu { width: min(400px, calc(100vw - 24px)); }
+.shot-mode { margin: 4px 0 12px; }
+.shot-mode button { flex: 1; height: 44px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
+.switch-row { flex-direction: row !important; align-items: center; justify-content: space-between; }
+.switch-row span { flex: 1; }
+.field.switch-row input.switch { flex: none; width: 46px; height: 28px; padding: 0; border-radius: 999px; box-shadow: none; }
+.field.switch-row input.switch:checked { background: var(--green); }
+.sel-actions button.tint { color: #007aff; }
+.crop-layer { position: fixed; inset: 0; z-index: 2400; cursor: crosshair; touch-action: none; background: rgba(0, 0, 0, .28); }
+.crop-layer.has-box { background: transparent; }
+.crop-box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); border-radius: 4px; pointer-events: none; }
+.crop-box i { position: absolute; width: 18px; height: 18px; border: 0 solid #fff; }
+.crop-box i:nth-child(1) { left: -4px; top: -4px; border-width: 4px 0 0 4px; }
+.crop-box i:nth-child(2) { right: -4px; top: -4px; border-width: 4px 4px 0 0; }
+.crop-box i:nth-child(3) { left: -4px; bottom: -4px; border-width: 0 0 4px 4px; }
+.crop-box i:nth-child(4) { right: -4px; bottom: -4px; border-width: 0 4px 4px 0; }
+.crop-bar {
+  position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border-radius: 999px; cursor: default;
+  background: var(--ctl-bg); box-shadow: var(--ctl-shadow); max-width: calc(100vw - 24px);
+}
+.crop-bar > * { position: relative; z-index: 3; }
+.crop-hint { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crop-bar .btn-capsule { height: 40px; padding: 0 16px; flex: none; }
+.crop-bar .btn-capsule:disabled { opacity: .4; }
 
 /* 스크린샷 미리보기 */
 dialog.shot { width: min(720px, calc(100vw - 24px)); }
@@ -647,7 +714,9 @@ dialog.shot { width: min(720px, calc(100vw - 24px)); }
     left: calc(var(--gap) + env(safe-area-inset-left)); right: calc(var(--gap) + env(safe-area-inset-right));
     bottom: calc(var(--gap) + env(safe-area-inset-bottom)); width: auto; transform: none;
   }
-  .db-tools button { height: 46px; }
+  .db-tools button { height: 46px; font-size: 10.5px; padding: 0 1px; min-width: 0; }
+  .db-tools button .ic { width: 19px; height: 19px; }
+  .db-tools .db-sep { margin: 10px 0; }
   .swatch { width: 24px; height: 24px; }
   .db-colors { gap: 6px; }
   .db-hint { font-size: 11.5px; }
