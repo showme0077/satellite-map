@@ -230,7 +230,7 @@
   function visibleInsets() {
     const sb = $('#sidebar');
     const left = isMobile() || $('#app').classList.contains('sidebar-collapsed') ? 0 : sb.getBoundingClientRect().right;
-    return { left, bottom: 220, top: 70, right: 70 };
+    return { left, bottom: 220, top: isMobile() ? 120 : 70, right: 70 };
   }
   function focusPoint(latlng, zoom) {
     const z = zoom ?? Math.max(map.getZoom(), 17);
@@ -614,6 +614,7 @@
   // 지도 클릭 → 그 지점 주소 조회
   map.on('click', (e) => {
     if (draw.active) return; // 그리기 중에는 그리기 동작만
+    closeSidebarOnMobile();
     const { lat, lng } = e.latlng;
     tempLayer.clearLayers();
     pinMarker([lat, lng], false).addTo(tempLayer);
@@ -983,12 +984,26 @@
   $('#searchForm').addEventListener('submit', (e) => {
     e.preventDefault();
     $('#searchInput').blur();
+    if (isMobile()) setMobileOpen(true);
     doSearch($('#searchInput').value);
   });
   $('#btnMore').addEventListener('click', loadMore);
 
   const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
-  function closeSidebarOnMobile() { if (isMobile()) $('#app').classList.remove('sidebar-open'); }
+  // 휴대폰: 위쪽 검색바 + 아래로 펼쳐지는 목록
+  function setMobileOpen(on) {
+    $('#app').classList.toggle('sidebar-open', on);
+    const b = $('#btnCloseSidebar');
+    b.setAttribute('aria-expanded', String(on));
+    b.title = on ? '목록 접기' : '목록 펼치기';
+    b.setAttribute('aria-label', b.title);
+  }
+  new MutationObserver(() => {
+    const on = $('#app').classList.contains('sidebar-open');
+    if ($('#btnCloseSidebar').getAttribute('aria-expanded') !== String(on)) setMobileOpen(on);
+  }).observe($('#app'), { attributes: true, attributeFilter: ['class'] });
+  function closeSidebarOnMobile() { if (isMobile()) setMobileOpen(false); }
+  $('#searchInput').addEventListener('focus', () => { if (isMobile()) setMobileOpen(true); });
   // 사이드바 접기/펴기 (컴퓨터: 접기 상태 기억, 휴대폰: 열기/닫기)
   function setCollapsed(on) {
     $('#app').classList.toggle('sidebar-collapsed', on);
@@ -996,11 +1011,11 @@
     if (!on) setTimeout(() => $('#searchInput').focus({ preventScroll: true }), 350);
   }
   $('#btnToggleSidebar').addEventListener('click', () => {
-    if (isMobile()) $('#app').classList.toggle('sidebar-open');
+    if (isMobile()) setMobileOpen(!$('#app').classList.contains('sidebar-open'));
     else setCollapsed(false);
   });
   $('#btnCollapse').addEventListener('click', () => setCollapsed(true));
-  $('#btnCloseSidebar').addEventListener('click', () => $('#app').classList.remove('sidebar-open'));
+  $('#btnCloseSidebar').addEventListener('click', () => setMobileOpen(!$('#app').classList.contains('sidebar-open')));
   if (localStorage.getItem('satmap.sidebarCollapsed') === '1') $('#app').classList.add('sidebar-collapsed');
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
@@ -1567,7 +1582,7 @@
   // ---------------------------------------------------------------- 시작
   renderSaved();
   renderSavedMarkers();
-  if (isMobile()) $('#app').classList.add('sidebar-open');
+  // 휴대폰은 검색바만 보이게 시작 (목록은 필요할 때 펼침)
   if (localStorage.getItem(KEY_KEY)) ensureKakao().catch(() => {});
   else setTimeout(() => openGuide(0), 400);
 

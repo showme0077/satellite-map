@@ -515,10 +515,34 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; background: var(-
   :root { --gap: 8px; --r-outer: 32px; }
   .mobile-only, .icon-btn.mobile-only { display: inline-grid; }
   .desktop-only, .icon-btn.desktop-only { display: none; }
-  #sidebar { width: auto; right: calc(var(--gap) + env(safe-area-inset-right)); max-width: 440px; transform: translateX(calc(-100% - 24px)); opacity: 0; animation: none; }
-  #app.sidebar-open #sidebar { transform: none; opacity: 1; }
-  .sidebar-toggle { display: grid; }
-  .top-right { gap: 6px; }
+  /* 위쪽 검색바 (접힘) → 아래로 펼쳐지는 목록 */
+  #sidebar {
+    width: auto; right: calc(var(--gap) + env(safe-area-inset-right)); bottom: auto;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 0 2px; padding: 6px; border-radius: 28px;
+    height: auto; max-height: calc(100dvh - 2 * var(--gap) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    transition: height .45s var(--ease-spring), border-radius .3s;
+  }
+  #sidebar > #searchForm { grid-area: 1 / 1; }
+  #sidebar > .sb-header { grid-area: 1 / 2; padding: 0 2px 0 4px; gap: 0; }
+  #sidebar > .tabs { grid-area: 2 / 1 / 3 / 3; margin-top: 8px; }
+  #sidebar > .tab-panel { grid-area: 3 / 1 / 4 / 3; margin-top: 6px; }
+  .sb-header h1 { display: none; }
+  .sb-header .icon-btn { width: 40px; height: 40px; }
+  #app:not(.sidebar-open) #sidebar > .tabs,
+  #app:not(.sidebar-open) #sidebar > .tab-panel { display: none; }
+  #app.sidebar-open #sidebar { height: min(66dvh, 600px); }
+  .list-toggle .ic { transform: rotate(90deg); transition: transform .35s var(--ease-spring); }
+  #app.sidebar-open .list-toggle .ic { transform: rotate(-90deg); }
+  .list-toggle { color: var(--label); }
+  .sidebar-toggle, #app.sidebar-collapsed .sidebar-toggle { display: none; }
+  /* 목록을 펼친 동안엔 겹치는 카드·지도 버튼을 잠시 숨김 */
+  .info-card, .top-right { transition: opacity .25s, transform .35s var(--ease-spring); }
+  #app.sidebar-open .info-card { opacity: 0; transform: translateY(24px); pointer-events: none; }
+  #app.sidebar-open .top-right { opacity: 0; pointer-events: none; }
+  #app.sidebar-open .top-right > * { pointer-events: none; }
+  /* 지도 컨트롤은 검색바 아래로 */
+  .top-right { gap: 6px; top: calc(var(--gap) + env(safe-area-inset-top) + 64px); }
   .layer-switch button { padding: 0 11px; font-size: 13px; height: 34px; }
   .label-toggle { height: 40px; font-size: 13px; }
   .zoom-ctl { display: none; }
