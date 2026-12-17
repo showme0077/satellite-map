@@ -2222,7 +2222,7 @@
     el.querySelectorAll('.leaflet-tooltip').forEach((t) => { if (markup || !t.classList.contains('sel-label')) drawLabelEl(ctx, t, rect.left, rect.top); });
 
     // 영역 지정이면 잘라내기
-    const out = { canvas: cv, ctx, W, H };
+    const out = { canvas: cv, ctx, W, H, dpr };
     let cropCenter = null;
     if (opts.crop) {
       const cr = opts.crop;
@@ -2239,31 +2239,48 @@
     return finishShot(out, cropCenter || map.getCenter());
   }
 
-  async function finishShot({ canvas: cv, ctx, W, H }, c) {
-    // 5) 아래쪽 정보: 주소 · 날짜 · 출처
+  /** 워터마크(주소·날짜)에 쓸 정보를 한 번만 준비 */
+  async function finishShot(base, c) {
     const addr = await Promise.race([reverseGeocode(c.lat, c.lng), new Promise((r) => setTimeout(() => r(null), 1500))]);
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
-    const dateStr = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    const line1 = addr ? (addr.road || addr.jibun) : fmtCoord(c.lat, c.lng);
+    return {
+      base, c, addr,
+      dateStr: `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      name: `satellite-map-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png`,
+    };
+  }
+  /** 지도 이미지 + (워터마크 켜짐) 주소·날짜 띠 → PNG. 꺼도 지도 출처 표기는 작게 남김 */
+  function renderShot(st, watermark) {
+    const { canvas: src, W, H, dpr } = st.base;
+    const cv = document.createElement('canvas');
+    cv.width = src.width; cv.height = src.height;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(src, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { c, addr, dateStr } = st;
     const narrow = W < 560;
-    const line2 = narrow ? dateStr : `${dateStr} · 중심 ${fmtCoord(c.lat, c.lng)}`;
     const attr = currentLayer === 'osm' ? '© OpenStreetMap contributors' : 'Imagery © Esri, Maxar, Earthstar Geographics';
-    const g = ctx.createLinearGradient(0, H - 78, 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.62)');
-    ctx.fillStyle = g; ctx.fillRect(0, H - 78, W, 78);
-    ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
-    ctx.font = `700 15px ${FONT}`; ctx.fillText(line1, 16, H - 34, W - 32);
-    ctx.font = `500 12px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillText(line2, 16, H - 15, W * 0.6);
+    if (watermark) {
+      const line1 = addr ? (addr.road || addr.jibun) : fmtCoord(c.lat, c.lng);
+      const line2 = narrow ? dateStr : `${dateStr} · 중심 ${fmtCoord(c.lat, c.lng)}`;
+      const g = ctx.createLinearGradient(0, H - 78, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.62)');
+      ctx.fillStyle = g; ctx.fillRect(0, H - 78, W, 78);
+      ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+      ctx.font = `700 15px ${FONT}`; ctx.fillText(line1, 16, H - 34, W - 32);
+      ctx.font = `500 12px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillText(line2, 16, H - 15, W * 0.6);
+    }
     ctx.textAlign = 'right'; ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,.75)';
-    if (narrow) { // 좁은 이미지는 출처를 위쪽 오른편에
+    if (watermark && !narrow) ctx.fillText(attr, W - 14, H - 15, W * 0.38);
+    else { // 워터마크를 끄거나 좁은 이미지: 출처만 오른쪽 아래에 작게
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 3;
-      ctx.textBaseline = 'top'; ctx.fillText(attr, W - 8, 6, W - 16);
+      ctx.font = `500 9.5px ${FONT}`;
+      if (watermark) { ctx.textBaseline = 'top'; ctx.fillText(attr, W - 8, 6, W - 16); } else { ctx.textBaseline = 'bottom'; ctx.fillText(attr, W - 6, H - 4, W - 12); }
       ctx.restore();
-    } else ctx.fillText(attr, W - 14, H - 15, W * 0.38);
-
+    }
     return new Promise((resolve, reject) => {
-      try { cv.toBlob((b) => (b ? resolve({ blob: b, name: `satellite-map-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png` }) : reject(new Error('blob'))), 'image/png'); } catch (err) { reject(err); }
+      try { cv.toBlob((bl) => (bl ? resolve(bl) : reject(new Error('blob'))), 'image/png'); } catch (err) { reject(err); }
     });
   }
 
@@ -2335,21 +2352,37 @@
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !crop.el.classList.contains('hidden')) endCrop(); });
 
+  let shotState = null;
+  /** 미리보기 갱신 (워터마크 켜기/끄기 바로 반영 → 저장·공유에도 그대로) */
+  async function showShot() {
+    if (!shotState) return;
+    const wm = $('#shotWm').checked;
+    const blob = await renderShot(shotState, wm);
+    const name = shotState.name;
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
+    shotUrl = URL.createObjectURL(blob);
+    shotFile = new File([blob], name, { type: 'image/png' });
+    $('#shotImg').src = shotUrl;
+    $('#shotSave').href = shotUrl;
+    $('#shotSave').download = name;
+    $('#shotInfo').textContent = `${name} · ${Math.round(blob.size / 1024).toLocaleString()} KB · 워터마크 ${wm ? '켬' : '끔'}`;
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [shotFile] }));
+    $('#shotShare').classList.toggle('hidden', !canShare);
+  }
+  $('#shotWm').addEventListener('change', (e) => {
+    localStorage.setItem('satmap.shotWatermark', e.target.checked ? '1' : '0');
+    showShot().catch(() => toast('미리보기를 바꾸지 못했어요'));
+  });
+  shotDlg.addEventListener('close', () => { shotState = null; });
+
   async function takeShot(opts) {
     const btn = $('#btnShot');
     if (btn.classList.contains('loading')) return;
     btn.classList.add('loading');
     try {
-      const { blob, name } = await captureMap(opts);
-      if (shotUrl) URL.revokeObjectURL(shotUrl);
-      shotUrl = URL.createObjectURL(blob);
-      shotFile = new File([blob], name, { type: 'image/png' });
-      $('#shotImg').src = shotUrl;
-      $('#shotSave').href = shotUrl;
-      $('#shotSave').download = name;
-      $('#shotInfo').textContent = `${name} · ${Math.round(blob.size / 1024).toLocaleString()} KB`;
-      const canShare = !!(navigator.canShare && navigator.canShare({ files: [shotFile] }));
-      $('#shotShare').classList.toggle('hidden', !canShare);
+      shotState = await captureMap(opts);
+      $('#shotWm').checked = localStorage.getItem('satmap.shotWatermark') !== '0';
+      await showShot();
       shotDlg.showModal();
     } catch (err) {
       toast(err && err.name === 'SecurityError' ? '지도 서버가 이미지 저장을 허용하지 않아요. 다른 지도 종류로 바꿔 보세요.' : '스크린샷을 만들지 못했어요');
